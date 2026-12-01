@@ -1,10 +1,11 @@
-import { Segmented, Typography } from 'antd';
+import { DownOutlined } from '@ant-design/icons';
+import { Dropdown, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import './index.scss';
 import { DEFAULT_MODEL_ID, ModelType } from '@/constants/chat';
 import { requestChatModels, type ChatModelOption } from '@/services/api/chat';
 import { requestUserDefaultModel } from '@/services/api/user';
-import { resolveEffectiveModelId, unavailableReasons } from '@/utils/defaultModel';
+import { resolveEffectiveModelId } from '@/utils/defaultModel';
 
 const fallbackModels = (available: boolean): ChatModelOption[] =>
   Object.values(ModelType).map((id) => ({
@@ -14,13 +15,21 @@ const fallbackModels = (available: boolean): ChatModelOption[] =>
     unavailableReason: null
   }));
 
-const Model: React.FC<{ onChange: (model: string) => void }> = ({ onChange }) => {
+type ModelPickerProps = {
+  boundModelId?: string | null;
+  onChange: (model: string) => void;
+};
+
+const Model: React.FC<ModelPickerProps> = ({ boundModelId, onChange }) => {
+  const bound = boundModelId?.trim() || '';
+  const readOnly = Boolean(bound);
   const [models, setModels] = useState<ChatModelOption[]>(() => fallbackModels(false));
   const [model, setModel] = useState<string>(DEFAULT_MODEL_ID);
   const [hint, setHint] = useState('正在确认模型是否可用');
   const pickedByUser = useRef(false);
 
   useEffect(() => {
+    if (readOnly) return;
     let cancelled = false;
     Promise.all([
       requestChatModels(),
@@ -43,39 +52,68 @@ const Model: React.FC<{ onChange: (model: string) => void }> = ({ onChange }) =>
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [readOnly]);
 
   useEffect(() => {
-    onChange(model);
-  }, [model, onChange]);
+    if (readOnly) return;
+    pickedByUser.current = false;
+  }, [readOnly]);
 
-  const reasons = unavailableReasons(models);
-  const title = models.find((item) => item.id === model)?.id || model;
+  useEffect(() => {
+    onChange(readOnly ? bound : model);
+  }, [bound, model, onChange, readOnly]);
+
+  const displayModel = readOnly ? bound : model;
+
+  const trigger = (
+    <button
+      type="button"
+      className="model-picker-trigger"
+      disabled={readOnly}
+      aria-label={readOnly ? '当前会话已绑定模型' : '选择模型'}
+      title={displayModel}>
+      <span className="model-picker-name">{displayModel}</span>
+      {readOnly ? null : <DownOutlined className="model-picker-arrow" />}
+    </button>
+  );
+
+  if (readOnly) {
+    return <div className="model-picker model-picker--readonly">{trigger}</div>;
+  }
 
   return (
-    <div className="model-container">
-      <Typography.Title level={3}>使用 {title} 开始对话</Typography.Title>
-      <div className="model-options">
-        <Segmented<string>
-          value={model}
-          options={models.map((item) => ({
-            label: item.id,
-            value: item.id,
-            disabled: !item.available
-          }))}
-          onChange={(value) => {
+    <div className="model-picker">
+      <Dropdown
+        trigger={['click']}
+        placement="topLeft"
+        menu={{
+          selectable: true,
+          selectedKeys: displayModel ? [displayModel] : [],
+          items: models.map((item) => ({
+            key: item.id,
+            disabled: !item.available,
+            label: (
+              <div className="model-picker-option">
+                <span className="model-picker-option-name">{item.id}</span>
+                {!item.available && item.unavailableReason ? (
+                  <Typography.Text type="warning" className="model-picker-option-reason">
+                    {item.unavailableReason}
+                  </Typography.Text>
+                ) : null}
+              </div>
+            )
+          })),
+          onClick: ({ key }) => {
+            const target = models.find((item) => item.id === key);
+            if (!target?.available) return;
             pickedByUser.current = true;
-            setModel(value);
-          }}
-        />
-      </div>
-      {reasons.map((reason) => (
-        <Typography.Text key={reason} type="warning" className="model-unavailable">
-          {reason}
-        </Typography.Text>
-      ))}
+            setModel(key);
+          }
+        }}>
+        {trigger}
+      </Dropdown>
       {hint ? (
-        <Typography.Text type="secondary" className="model-unavailable">
+        <Typography.Text type="secondary" className="model-picker-hint">
           {hint}
         </Typography.Text>
       ) : null}

@@ -1,10 +1,18 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button } from 'antd';
 import { ArrowUpOutlined, PauseOutlined } from '@ant-design/icons';
 import './index.scss';
 import { DRAFT_SESSION_KEY, useChatStore } from '@/store/chat';
 
-export default function ChatInput({ sessionId, onSend }: { sessionId: string | null; onSend: (msg: string) => void }) {
+export default function ChatInput({
+  sessionId,
+  onSend,
+  modelPicker
+}: {
+  sessionId: string | null;
+  onSend: (msg: string) => void;
+  modelPicker?: ReactNode;
+}) {
   const sessionKey = sessionId ?? DRAFT_SESSION_KEY;
   const replying = useChatStore((state) => state.streamBySession[sessionKey]?.status === 'streaming');
   const stopSessionStream = useChatStore((state) => state.stopSessionStream);
@@ -34,11 +42,19 @@ export default function ChatInput({ sessionId, onSend }: { sessionId: string | n
         placeholder="发消息...（Shift+Enter换行，Enter发送）"
       />
       <div className="actions">
-        {replying ? (
-          <Button type="primary" shape="circle" icon={<PauseOutlined />} onClick={() => stopSessionStream(sessionId)} />
-        ) : (
-          <Button type="primary" shape="circle" icon={<ArrowUpOutlined />} onClick={send} disabled={!text.trim()} />
-        )}
+        <div className="actions-left">{modelPicker}</div>
+        <div className="actions-right">
+          {replying ? (
+            <Button
+              type="primary"
+              shape="circle"
+              icon={<PauseOutlined />}
+              onClick={() => stopSessionStream(sessionId)}
+            />
+          ) : (
+            <Button type="primary" shape="circle" icon={<ArrowUpOutlined />} onClick={send} disabled={!text.trim()} />
+          )}
+        </div>
       </div>
     </div>
   );

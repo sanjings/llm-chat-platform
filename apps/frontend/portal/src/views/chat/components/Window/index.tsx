@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Skeleton } from 'antd';
+import { Skeleton, Typography } from 'antd';
 import ChatMessage, { type ChatBoxRef } from './Message/index';
 import Prompt from './Prompt/index';
 import type { Message } from '@/store/chat';
@@ -65,8 +65,22 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
           !isEmptyView && <ChatMessage ref={chatBoxRef} sessionKey={sessionKey} messages={messages} />
         )}
         <div>
-          {isEmptyView && !showHistorySkeleton && <Model onChange={setCurModel} />}
-          <Prompt sessionId={sessionId} onSend={handleSend} />
+          {centeredLayout ? (
+            <Typography.Title level={3} className="chat-window-empty-title">
+              使用 {curSession?.llmModelId?.trim() || curModel} 开始对话
+            </Typography.Title>
+          ) : null}
+          <Prompt
+            sessionId={sessionId}
+            onSend={handleSend}
+            modelPicker={
+              <Model
+                key={curSession?.llmModelId?.trim() || sessionKey}
+                boundModelId={curSession?.llmModelId}
+                onChange={setCurModel}
+              />
+            }
+          />
           {!isEmptyView && <p className="ai-tip">内容由 AI 生成，请仔细甄别</p>}
         </div>
       </div>

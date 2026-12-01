@@ -38,4 +38,10 @@
     padding: 12px;
     overflow-y: auto;
   }
+
+  &-empty-title {
+    margin: 0 0 20px !important;
+    color: var(--app-text) !important;
+    text-align: center;
+  }
 }
