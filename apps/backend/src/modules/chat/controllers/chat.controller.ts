@@ -7,6 +7,7 @@ import {
   saveFailureMessage,
   type ChatStreamErrorCode
 } from '../utils/chat-stream-events';
+import { appendQuotaNotice, QUOTA_EXHAUSTED_CODE, sessionIdOf } from '../utils/quota-exhausted';
 import { ChatDto, ChatModelListDto, ChatStreamCancelDto } from '../dtos/chat.dto';
 import { type Response } from 'express';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
@@ -62,12 +63,19 @@ export class ChatController {
         body.responseFormat
       );
     } catch (error) {
-      // 参数/权限类异常保持 Nest 原有响应；上游超时、连不上等在这里给出明确 JSON 错误。
+      // 参数/权限类异常保持 Nest 原有响应；上游超时、连不上、额度用尽等在这里给出明确 JSON 错误。
       if (error instanceof HttpException) throw error;
       const failure = classifyStreamError(error);
       this.logger.error('发起 AI 流式请求失败', error as Error);
+      const sessionId = sessionIdOf(error);
+      if (sessionId) res.setHeader('session-id', sessionId);
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.json(StandardResponse.fail(failure.message));
+      res.json(
+        new StandardResponse(500, failure.message, {
+          code: failure.code,
+          ...(sessionId ? { sessionId } : {})
+        })
+      );
       return;
     }
 
@@ -121,7 +129,7 @@ export class ChatController {
         if (!res.writableEnded) {
           // 之前 setHeader 了 SSE，这里必须改回 JSON，前端才会按错误提示处理。
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.json(StandardResponse.fail(failure.message));
+          res.json(new StandardResponse(500, failure.message, { code: failure.code, sessionId }));
         }
         return;
       }
@@ -159,7 +167,11 @@ export class ChatController {
       // 上游 HTTP 200 但在 data 里直接报 error（如额度用尽）：不能静默结束，
       // 保存已有正文/思考后，以 error 事件把可读信息写给客户端。
       if (sseState.upstreamError) {
-        void finish('error', undefined, { code: 'upstream_error', message: sseState.upstreamError });
+        const failure = classifyStreamError(sseState.upstreamError);
+        if (failure.code === QUOTA_EXHAUSTED_CODE) {
+          sseState.content = appendQuotaNotice(sseState.content);
+        }
+        void finish('error', undefined, failure);
       }
     });
 

@@ -5,6 +5,12 @@ import { SessionService } from 'src/modules/session/services/session.service';
 import { PrismaService } from 'src/infrastructure/database/prisma.service';
 import { lowerCaseToRole, roleToLowerCase } from 'src/utils/role.utils';
 import type { ResponseFormatWire } from '../dtos/chat.dto';
+import {
+  attachUpstreamHttpBody,
+  isQuotaExhausted,
+  QUOTA_EXHAUSTED_MESSAGE,
+  withSessionId
+} from '../utils/quota-exhausted';
 
 /** 和前端约定一致的消息结构 */
 export type ChatStreamMessage = { role: string; content: string };
@@ -393,8 +399,16 @@ export class ChatService {
       llmModelId: persistModelId
     });
     const realSessionId = msg.sessionId;
-    const stream = await this.openProviderStream(provider, model, normalizedMessages, key);
-    return { stream, sessionId: realSessionId, provider };
+    try {
+      const stream = await this.openProviderStream(provider, model, normalizedMessages, key);
+      return { stream, sessionId: realSessionId, provider };
+    } catch (error) {
+      const enriched = await attachUpstreamHttpBody(error);
+      if (isQuotaExhausted(enriched)) {
+        await this.saveAssistantMsg(userId, realSessionId, QUOTA_EXHAUSTED_MESSAGE);
+      }
+      throw withSessionId(enriched, realSessionId);
+    }
   }
 
   /**
@@ -413,17 +427,21 @@ export class ChatService {
         : (process.env.LLM_BASE_URL || 'https://api.deepseek.com/v1').replace(/\/$/, '');
     const body = buildProviderChatBody(provider, model, messages);
 
-    const res = await firstValueFrom(
-      this.http.post(`${base}/chat/completions`, body, {
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${key}`
-        },
-        responseType: 'stream',
-        timeout: 120000
-      })
-    );
-    return res.data as NodeJS.ReadableStream;
+    try {
+      const res = await firstValueFrom(
+        this.http.post(`${base}/chat/completions`, body, {
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${key}`
+          },
+          responseType: 'stream',
+          timeout: 120000
+        })
+      );
+      return res.data as NodeJS.ReadableStream;
+    } catch (error) {
+      throw await attachUpstreamHttpBody(error);
+    }
   }
 
   async saveAssistantMsg(userId: string, sessionId: string, content: string, reasoning?: string) {

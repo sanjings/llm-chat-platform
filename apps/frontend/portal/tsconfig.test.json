@@ -14,6 +14,7 @@
     "src/utils/theme.ts",
     "src/utils/defaultModel.ts",
     "src/utils/nickname.ts",
-    "src/utils/password.ts"
+    "src/utils/password.ts",
+    "src/utils/quotaExhausted.ts"
   ]
 }

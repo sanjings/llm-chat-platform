@@ -1,6 +1,13 @@
 import { message } from 'antd';
 import { create } from 'zustand';
-import { CANCEL_STREAM_GRACE_MS, requestCancelChatStream, requestChat } from '@/services/api/chat';
+import { CANCEL_STREAM_GRACE_MS, ChatRequestError, requestCancelChatStream, requestChat } from '@/services/api/chat';
+import { ChatStreamError } from '@/utils/stream';
+import {
+  appendQuotaNotice,
+  isQuotaExhausted,
+  QUOTA_EXHAUSTED_CODE,
+  QUOTA_EXHAUSTED_MESSAGE
+} from '@/utils/quotaExhausted';
 import {
   requestSessionMessagesSessionId,
   type RequestSessionMessagesSessionIdResponse
@@ -450,21 +457,77 @@ export const useChatStore = create<ChatState>()((set, get) => {
         const aborted =
           (error instanceof DOMException && error.name === 'AbortError') ||
           (error instanceof Error && error.name === 'AbortError');
+        const reason = error instanceof Error ? error.message : '请求失败';
+        const quotaFailed =
+          !aborted &&
+          (isQuotaExhausted(error) ||
+            (error instanceof ChatRequestError && error.code === QUOTA_EXHAUSTED_CODE) ||
+            (error instanceof ChatStreamError && error.code === QUOTA_EXHAUSTED_CODE));
         if (!aborted) {
-          const reason = error instanceof Error ? error.message : '请求失败';
-          message.error(reason || '请求失败');
+          message.error(quotaFailed ? QUOTA_EXHAUSTED_MESSAGE : reason || '请求失败');
         }
-        removeEmptyAssistant();
-        set((state) => ({
-          streamBySession: {
-            ...state.streamBySession,
-            [sessionKey]: {
-              status: aborted ? 'stopped' : 'error',
-              requestId: null,
-              error: aborted ? null : error instanceof Error ? error.message : String(error)
+        if (quotaFailed) {
+          set((state) => {
+            const prev = state.messagesBySession[sessionKey] || [];
+            const next = [...prev];
+            let found = false;
+            for (let i = next.length - 1; i >= 0; i -= 1) {
+              const msg = next[i];
+              if (msg.role === 'assistant' && msg.requestId === requestId) {
+                next[i] = { ...msg, content: appendQuotaNotice(msg.content || '') };
+                found = true;
+                break;
+              }
             }
-          }
-        }));
+            if (!found) {
+              next.push({ role: 'assistant', content: QUOTA_EXHAUSTED_MESSAGE, localId: assistantLocalId, requestId });
+            }
+            return {
+              ...state,
+              messagesBySession: {
+                ...state.messagesBySession,
+                [sessionKey]: next
+              }
+            };
+          });
+        } else {
+          removeEmptyAssistant();
+        }
+        const createdSessionId = error instanceof ChatRequestError ? error.sessionId : undefined;
+        if (!aborted && !sessionId && createdSessionId) {
+          set((state) => {
+            const draftMessages = state.messagesBySession[sessionKey] || [];
+            const nextMessagesBySession = { ...state.messagesBySession };
+            const nextStreamBySession = { ...state.streamBySession };
+            delete nextMessagesBySession[sessionKey];
+            delete nextStreamBySession[sessionKey];
+            nextMessagesBySession[createdSessionId] = draftMessages;
+            nextStreamBySession[createdSessionId] = {
+              status: 'error',
+              requestId: null,
+              error: quotaFailed ? QUOTA_EXHAUSTED_MESSAGE : reason || '请求失败'
+            };
+            return {
+              messagesBySession: nextMessagesBySession,
+              streamBySession: nextStreamBySession,
+              activeSessionId: createdSessionId
+            };
+          });
+          controllers.delete(sessionKey);
+          options?.onSessionCreated?.(createdSessionId);
+          options?.onSessionUpdated?.();
+        } else {
+          set((state) => ({
+            streamBySession: {
+              ...state.streamBySession,
+              [sessionKey]: {
+                status: aborted ? 'stopped' : 'error',
+                requestId: null,
+                error: aborted ? null : quotaFailed ? QUOTA_EXHAUSTED_MESSAGE : reason || '请求失败'
+              }
+            }
+          }));
+        }
       } finally {
         buffers.delete(sessionKey);
         controllers.delete(sessionKey);

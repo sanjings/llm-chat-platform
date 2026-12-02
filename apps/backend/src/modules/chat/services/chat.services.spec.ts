@@ -1,4 +1,5 @@
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
+import { QUOTA_EXHAUSTED_MESSAGE } from '../utils/quota-exhausted';
 import { ChatController } from '../controllers/chat.controller';
 import {
   ChatService,
@@ -311,7 +312,7 @@ describe('chat model routing', () => {
       }
     };
     const chat = new ChatService(sessionService as never, prisma as never, http as never);
-    return { chat, http, sessionService };
+    return { chat, http, sessionService, prisma };
   };
 
   type SentChatBody = {
@@ -555,5 +556,53 @@ describe('chat model routing', () => {
       expect.objectContaining({ model: 'qwen3.8-27b' }),
       expect.any(Object)
     );
+  });
+
+  it('saves a quota notice and attaches sessionId when upstream returns 403 free quota exhausted', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const { chat, http, prisma } = createStreamChat(null);
+    http.post.mockReturnValue(
+      throwError(() => ({
+        message: 'Request failed with status code 403',
+        response: {
+          status: 403,
+          data: { error: { message: 'Free quota exhausted', code: 'Arrearage' } }
+        }
+      }))
+    );
+
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '你好' }], undefined, 'qwen3.8-flash')
+    ).rejects.toMatchObject({ sessionId: 'created-session' });
+
+    const contents = prisma.message.create.mock.calls.map(
+      (call: [{ data: { role: string; content: string } }]) => call[0].data
+    );
+    expect(contents).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role: 'USER', content: '你好' }),
+        expect.objectContaining({ role: 'ASSISTANT', content: QUOTA_EXHAUSTED_MESSAGE })
+      ])
+    );
+  });
+
+  it('does not save a quota notice for a generic upstream 403', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const { chat, http, prisma } = createStreamChat(null);
+    http.post.mockReturnValue(
+      throwError(() => ({
+        message: 'Request failed with status code 403',
+        response: { status: 403, data: { error: { message: 'Invalid API key' } } }
+      }))
+    );
+
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '你好' }], undefined, 'qwen3.8-flash')
+    ).rejects.toMatchObject({ sessionId: 'created-session' });
+
+    const roles = prisma.message.create.mock.calls.map((call: [{ data: { role: string } }]) => call[0].data.role);
+    expect(roles).toEqual(['USER']);
   });
 });

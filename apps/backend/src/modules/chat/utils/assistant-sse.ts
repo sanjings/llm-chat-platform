@@ -1,3 +1,5 @@
+import { isQuotaExhausted, QUOTA_EXHAUSTED_MESSAGE } from './quota-exhausted';
+
 export type AssistantStreamProvider = 'dashscope' | 'openai_compatible';
 
 export type AssistantSseState = {
@@ -76,6 +78,7 @@ export const upstreamErrorMessageFromFrame = (json: Record<string, unknown>): st
   if (json.type === 'chat-error') return undefined;
   const error = json.error;
   if (error === undefined || error === null) return undefined;
+  if (isQuotaExhausted(json) || isQuotaExhausted(error)) return QUOTA_EXHAUSTED_MESSAGE;
   if (typeof error === 'string') return error.trim() || undefined;
   if (typeof error === 'object') {
     const record = error as Record<string, unknown>;

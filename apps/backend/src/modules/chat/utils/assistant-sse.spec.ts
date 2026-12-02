@@ -1,3 +1,4 @@
+import { QUOTA_EXHAUSTED_MESSAGE } from './quota-exhausted';
 import {
   accumulateAssistantFromSseChunk,
   upstreamErrorMessageFromFrame,
@@ -151,14 +152,15 @@ describe('assistant sse accumulation', () => {
 
 describe('upstream data.error frames', () => {
   it('extracts a readable message from the common error shapes', () => {
-    expect(upstreamErrorMessageFromFrame({ error: 'Insufficient Balance' })).toBe('Insufficient Balance');
+    expect(upstreamErrorMessageFromFrame({ error: 'Insufficient Balance' })).toBe(QUOTA_EXHAUSTED_MESSAGE);
     expect(
       upstreamErrorMessageFromFrame({
         error: { message: 'Insufficient Balance', type: 'cc_quota', code: 'insufficient_balance' }
       })
-    ).toBe('Insufficient Balance');
-    expect(upstreamErrorMessageFromFrame({ error: { msg: '余额不足' } })).toBe('余额不足');
-    expect(upstreamErrorMessageFromFrame({ error: { type: 'cc_quota' } })).toBe('AI 服务响应失败，请稍后重试');
+    ).toBe(QUOTA_EXHAUSTED_MESSAGE);
+    expect(upstreamErrorMessageFromFrame({ error: { msg: '余额不足' } })).toBe(QUOTA_EXHAUSTED_MESSAGE);
+    expect(upstreamErrorMessageFromFrame({ error: { type: 'cc_quota' } })).toBe(QUOTA_EXHAUSTED_MESSAGE);
+    expect(upstreamErrorMessageFromFrame({ error: 'model not found' })).toBe('model not found');
     expect(upstreamErrorMessageFromFrame({ choices: [{ delta: { content: '正文' } }] })).toBeUndefined();
     expect(upstreamErrorMessageFromFrame({ error: null })).toBeUndefined();
   });
@@ -179,7 +181,7 @@ describe('upstream data.error frames', () => {
       })}\n`
     );
 
-    expect(state.upstreamError).toBe('Insufficient Balance');
+    expect(state.upstreamError).toBe(QUOTA_EXHAUSTED_MESSAGE);
     expect(state.content).toBe('');
   });
 });

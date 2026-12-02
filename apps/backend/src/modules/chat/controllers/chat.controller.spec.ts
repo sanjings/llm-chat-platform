@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { ChatController } from './chat.controller';
 import { StandardResponse } from 'src/common/response/standard.response';
+import { QUOTA_EXHAUSTED_CODE, QUOTA_EXHAUSTED_MESSAGE } from '../utils/quota-exhausted';
 
 class FakeResponse extends EventEmitter {
   headersSent = false;
@@ -340,9 +341,14 @@ describe('chat stream failure and interruption', () => {
     await tick();
 
     expect(saveAssistantMsg).toHaveBeenCalledTimes(1);
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '已经生成的正文', '');
+    expect(saveAssistantMsg).toHaveBeenCalledWith(
+      'user-1',
+      'session-1',
+      `已经生成的正文\n\n${QUOTA_EXHAUSTED_MESSAGE}`,
+      ''
+    );
     expect(parseErrorEvents(response.text)).toEqual([
-      expect.objectContaining({ code: 'upstream_error', message: expect.stringContaining('Insufficient Balance') })
+      expect.objectContaining({ code: QUOTA_EXHAUSTED_CODE, message: QUOTA_EXHAUSTED_MESSAGE })
     ]);
     expect(response.writableEnded).toBe(true);
   });
@@ -356,10 +362,31 @@ describe('chat stream failure and interruption', () => {
     await tick();
 
     expect(saveAssistantMsg).toHaveBeenCalledTimes(1);
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '额度用完前的思考');
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', QUOTA_EXHAUSTED_MESSAGE, '额度用完前的思考');
     expect(parseErrorEvents(response.text)).toEqual([
-      expect.objectContaining({ code: 'upstream_error', message: expect.stringContaining('Insufficient Balance') })
+      expect.objectContaining({ code: QUOTA_EXHAUSTED_CODE, message: QUOTA_EXHAUSTED_MESSAGE })
     ]);
+    expect(response.writableEnded).toBe(true);
+  });
+
+  it('returns a classified JSON quota error when opening the upstream stream fails', async () => {
+    const { controller, chatService, response, saveAssistantMsg } = setup();
+    chatService.chatStream.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 403'), {
+        sessionId: 'session-1',
+        upstreamBody: JSON.stringify({ error: { message: 'Free quota exhausted', code: 'Arrearage' } }),
+        upstreamStatus: 403
+      })
+    );
+
+    await start(controller, response);
+
+    const body = response.jsonBody as { message: string; data?: { code?: string; sessionId?: string } };
+    expect(body.message).toBe(QUOTA_EXHAUSTED_MESSAGE);
+    expect(body.data).toEqual({ code: QUOTA_EXHAUSTED_CODE, sessionId: 'session-1' });
+    expect(response.headers['session-id']).toBe('session-1');
+    expect(response.headers['Content-Type']).toBe('application/json; charset=utf-8');
+    expect(saveAssistantMsg).not.toHaveBeenCalled();
     expect(response.writableEnded).toBe(true);
   });
 });

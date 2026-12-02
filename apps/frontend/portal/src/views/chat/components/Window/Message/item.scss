@@ -35,4 +35,8 @@
   // &--assistant {
   // background-color: var(--msg-assistant-bg);
   // }
+
+  &--failure {
+    color: var(--ant-color-warning, #d48806);
+  }
 }

@@ -4,6 +4,19 @@ import { getCache } from '@/utils/cache';
 import { safeParse } from '@/utils';
 import { ApiResponseCode, requestGet } from '@/services/request';
 import type { ResponseFormatType } from '@/constants/chat';
+import { isQuotaExhausted, QUOTA_EXHAUSTED_CODE, QUOTA_EXHAUSTED_MESSAGE } from '@/utils/quotaExhausted';
+
+export class ChatRequestError extends Error {
+  readonly code?: string;
+  readonly sessionId?: string | null;
+
+  constructor(message: string, options?: { code?: string; sessionId?: string | null }) {
+    super(message);
+    this.name = 'ChatRequestError';
+    this.code = options?.code;
+    this.sessionId = options?.sessionId;
+  }
+}
 
 export type ChatModelOption = {
   id: string;
@@ -49,10 +62,20 @@ export async function requestChat(
   });
   const contentType = res.headers.get('content-type') || '';
   if (contentType.includes('application/json')) {
-    const body = (await res.json().catch(() => null)) as { message?: string } | null;
-    throw new Error(body?.message || '请求失败');
+    const body = (await res.json().catch(() => null)) as {
+      message?: string;
+      data?: { code?: string; sessionId?: string } | null;
+    } | null;
+    const sessionId = body?.data?.sessionId || res.headers.get('session-id') || null;
+    const code = typeof body?.data?.code === 'string' ? body.data.code : undefined;
+    const raw = body?.message || '请求失败';
+    const message = isQuotaExhausted(raw) || code === QUOTA_EXHAUSTED_CODE ? QUOTA_EXHAUSTED_MESSAGE : raw;
+    throw new ChatRequestError(message, {
+      code: code || (isQuotaExhausted(raw) ? QUOTA_EXHAUSTED_CODE : undefined),
+      sessionId
+    });
   }
-  if (!res.ok) throw new Error('请求失败');
+  if (!res.ok) throw new ChatRequestError('请求失败');
   const nextSessionId = res.headers.get('session-id');
   if (nextSessionId) options?.onSessionId?.(nextSessionId);
   const reader = res.body!.getReader();

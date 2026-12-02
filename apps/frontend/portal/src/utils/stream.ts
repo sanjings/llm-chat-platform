@@ -1,3 +1,5 @@
+import { isQuotaExhausted, QUOTA_EXHAUSTED_CODE, QUOTA_EXHAUSTED_MESSAGE } from '@/utils/quotaExhausted';
+
 /**
  * 解析后端转发的 SSE。
  * 与后端 assistant-sse 同一规则：
@@ -12,7 +14,12 @@ export type StreamTextDelta = {
 };
 
 /** 与后端 utils/chat-stream-events.ts 同一套协议。 */
-export type ChatStreamErrorCode = 'upstream_error' | 'timeout' | 'connection_closed' | 'save_failed';
+export type ChatStreamErrorCode =
+  | 'upstream_error'
+  | 'timeout'
+  | 'connection_closed'
+  | 'save_failed'
+  | 'quota_exhausted';
 
 export type ChatStreamErrorEvent = {
   type: 'chat-error';
@@ -24,7 +31,8 @@ const CHAT_STREAM_ERROR_CODES: ChatStreamErrorCode[] = [
   'upstream_error',
   'timeout',
   'connection_closed',
-  'save_failed'
+  'save_failed',
+  QUOTA_EXHAUSTED_CODE
 ];
 
 const fallbackErrorMessage = 'AI 服务异常，请稍后重试';
@@ -42,6 +50,9 @@ const asUpstreamDataError = (json: Record<string, unknown>): ChatStreamErrorEven
   if (json.type === 'chat-error') return null;
   if (!('error' in json) || json.error === null || json.error === undefined) return null;
   const error = json.error;
+  if (isQuotaExhausted(json) || isQuotaExhausted(error)) {
+    return { type: 'chat-error', code: QUOTA_EXHAUSTED_CODE, message: QUOTA_EXHAUSTED_MESSAGE };
+  }
   let message = upstreamDataErrorMessage;
   if (typeof error === 'string' && error.trim()) {
     message = error.trim();

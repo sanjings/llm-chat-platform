@@ -1,5 +1,12 @@
+import { isQuotaExhausted, QUOTA_EXHAUSTED_CODE, QUOTA_EXHAUSTED_MESSAGE } from './quota-exhausted';
+
 /** 与前端 utils/stream.ts 保持同一套流式错误事件协议。 */
-export type ChatStreamErrorCode = 'upstream_error' | 'timeout' | 'connection_closed' | 'save_failed';
+export type ChatStreamErrorCode =
+  | 'upstream_error'
+  | 'timeout'
+  | 'connection_closed'
+  | 'save_failed'
+  | 'quota_exhausted';
 
 export type ChatStreamErrorPayload = {
   type: 'chat-error';
@@ -37,6 +44,9 @@ const errorTextOf = (error: unknown): string => {
 export const classifyStreamError = (
   error: unknown
 ): { code: Exclude<ChatStreamErrorCode, 'save_failed'>; message: string } => {
+  if (isQuotaExhausted(error)) {
+    return { code: QUOTA_EXHAUSTED_CODE, message: QUOTA_EXHAUSTED_MESSAGE };
+  }
   const code = errorCodeOf(error).toUpperCase();
   const text = errorTextOf(error);
 
