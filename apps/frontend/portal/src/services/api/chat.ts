@@ -1,5 +1,5 @@
 import type { Message } from '@/store/chat';
-import { readStream, type StreamTextDelta } from '@/utils/stream';
+import { ChatStreamError, readStream, type StreamTextDelta } from '@/utils/stream';
 import { getCache } from '@/utils/cache';
 import { safeParse } from '@/utils';
 import { ApiResponseCode, requestGet } from '@/services/request';
@@ -79,7 +79,21 @@ export async function requestChat(
   const nextSessionId = res.headers.get('session-id');
   if (nextSessionId) options?.onSessionId?.(nextSessionId);
   const reader = res.body!.getReader();
-  await readStream(reader, onDelta);
+  try {
+    await readStream(reader, onDelta);
+  } catch (error) {
+    const aborted =
+      (error instanceof DOMException && error.name === 'AbortError') ||
+      (error instanceof Error && error.name === 'AbortError');
+    if (aborted || error instanceof ChatRequestError) throw error;
+    const code = error instanceof ChatStreamError ? error.code : undefined;
+    const raw = error instanceof Error && error.message ? error.message : '请求失败';
+    const message = isQuotaExhausted(raw) || code === QUOTA_EXHAUSTED_CODE ? QUOTA_EXHAUSTED_MESSAGE : raw;
+    throw new ChatRequestError(message, {
+      code: code || (isQuotaExhausted(raw) ? QUOTA_EXHAUSTED_CODE : undefined),
+      sessionId: nextSessionId
+    });
+  }
   return { sessionId: nextSessionId };
 }
 

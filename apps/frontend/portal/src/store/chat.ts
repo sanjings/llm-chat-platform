@@ -493,7 +493,9 @@ export const useChatStore = create<ChatState>()((set, get) => {
         } else {
           removeEmptyAssistant();
         }
-        const createdSessionId = error instanceof ChatRequestError ? error.sessionId : undefined;
+        // 流中失败时错误往往是 ChatStreamError，会话 ID 已在响应头到达时登记。
+        const createdSessionId =
+          (error instanceof ChatRequestError ? error.sessionId : undefined) || streamBackendSessionIds.get(sessionKey);
         if (!aborted && !sessionId && createdSessionId) {
           set((state) => {
             const draftMessages = state.messagesBySession[sessionKey] || [];

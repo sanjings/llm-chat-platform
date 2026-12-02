@@ -32,8 +32,13 @@ test('前后端会把额度用尽映射为明确提示，并写入对话、刷�
   assert.match(streamSource, /QUOTA_EXHAUSTED_MESSAGE/);
   assert.match(requestSource, /ChatRequestError/);
   assert.match(requestSource, /QUOTA_EXHAUSTED_CODE/);
+  assert.match(requestSource, /await readStream\([\s\S]*?throw new ChatRequestError[\s\S]*?sessionId: nextSessionId/m);
   assert.match(storeSource, /appendQuotaNotice/);
   assert.match(storeSource, /onSessionCreated/);
+  assert.match(
+    storeSource,
+    /createdSessionId[\s\S]*?streamBackendSessionIds\.get\(sessionKey\)[\s\S]*?onSessionCreated\?\.\(createdSessionId\)/m
+  );
   assert.match(itemSource, /isQuotaExhaustedNotice/);
   assert.match(itemSource, /message-item--failure/);
   assert.equal(QUOTA_EXHAUSTED_CODE, 'quota_exhausted');
