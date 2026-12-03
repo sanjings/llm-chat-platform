@@ -61,4 +61,23 @@ describe('SessionService.getList 分页契约', () => {
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 20, take: 10 }));
     expect(result.pageSize).toBe(10);
   });
+
+  it('带关键词时只搜当前用户，并按标题或消息正文匹配', async () => {
+    const result = await service.getList('user-1', 1, 20, '额度');
+
+    const where = {
+      userId: 'user-1',
+      OR: [{ title: { contains: '额度' } }, { messages: { some: { content: { contains: '额度' } } } }]
+    };
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where, skip: 0, take: 20 }));
+    expect(count).toHaveBeenCalledWith({ where });
+    expect(JSON.stringify(findMany.mock.calls[0][0].where)).not.toMatch(/reasoning/);
+    expect(result.list).toEqual(rows);
+  });
+
+  it('空白关键词与不传关键词一样，返回当前用户的普通分页列表', async () => {
+    await service.getList('user-1', 1, 20, '   ');
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: 'user-1' } }));
+    expect(count).toHaveBeenCalledWith({ where: { userId: 'user-1' } });
+  });
 });

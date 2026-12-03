@@ -7,14 +7,15 @@ import {
   encodeMessageCursor,
   resolveMessagePageSize
 } from 'src/common/pagination/message-cursor.util';
+import { sessionSearchWhere } from '../utils/session-search';
 
 @Injectable()
 export class SessionService {
   constructor(private prisma: PrismaService) {}
 
-  async getList(userId: string, pageNo?: number, pageSize?: number) {
+  async getList(userId: string, pageNo?: number, pageSize?: number, keyword?: string) {
     const { skip, take, pageNo: p, pageSize: s } = resolveOffsetPagination(pageNo, pageSize);
-    const where = { userId };
+    const where = sessionSearchWhere(userId, keyword);
     const [list, total] = await Promise.all([
       this.prisma.session.findMany({
         where,

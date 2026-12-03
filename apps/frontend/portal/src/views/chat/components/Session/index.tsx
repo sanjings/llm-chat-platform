@@ -1,6 +1,7 @@
-import { requestSessionList, requestSessionDeleteId, requestSessionDetailId } from '@/services/swagger/session';
-import { DeleteOutlined, EllipsisOutlined, FormOutlined, PlusCircleOutlined } from '@ant-design/icons';
-import { Button, Dropdown, message, Modal } from 'antd';
+import { requestSessionDeleteId, requestSessionDetailId } from '@/services/swagger/session';
+import { requestSessionListPage } from '@/services/api/session';
+import { DeleteOutlined, EllipsisOutlined, FormOutlined, PlusCircleOutlined, SearchOutlined } from '@ant-design/icons';
+import { Button, Dropdown, Input, message, Modal } from 'antd';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import type { RequestSessionListResponse } from '@/services/swagger/session';
@@ -17,6 +18,7 @@ import {
   type SessionItem,
   type SessionListState
 } from './sessionListPaging';
+import { normalizeSessionSearchKeyword, SESSION_SEARCH_DEBOUNCE_MS, SESSION_SEARCH_MAX_LENGTH } from './sessionSearch';
 
 type Session = RequestSessionListResponse['list'][number];
 
@@ -53,6 +55,9 @@ export default function SessionBox({
   const scrollTopBeforeAppend = useRef(0);
   const shouldRestoreScroll = useRef(false);
   const detailCache = useRef<Record<string, SessionItem | null>>({});
+  const [keywordInput, setKeywordInput] = useState('');
+  const [appliedKeyword, setAppliedKeyword] = useState('');
+  const keywordRef = useRef('');
 
   const captureScrollTop = useCallback(() => {
     scrollTopBeforeAppend.current = listRef.current?.scrollTop ?? 0;
@@ -65,7 +70,11 @@ export default function SessionBox({
   useEffect(() => {
     const pager = createSessionListPager({
       fetchPage: async (pageNo, pageSize) => {
-        const res = await requestSessionList({ pageNo: String(pageNo), pageSize: String(pageSize) });
+        const res = await requestSessionListPage({
+          pageNo: String(pageNo),
+          pageSize: String(pageSize),
+          ...(keywordRef.current ? { q: keywordRef.current } : {})
+        });
         if (res.code !== ApiResponseCode.SUCCESS) {
           throw new Error(res.message || '会话列表加载失败');
         }
@@ -126,8 +135,15 @@ export default function SessionBox({
   }, []);
 
   useEffect(() => {
+    const next = normalizeSessionSearchKeyword(keywordInput);
+    const timer = window.setTimeout(() => setAppliedKeyword(next), SESSION_SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [keywordInput]);
+
+  useEffect(() => {
+    keywordRef.current = appliedKeyword;
     resetList();
-  }, [listVersion, resetList]);
+  }, [listVersion, appliedKeyword, resetList]);
 
   useEffect(() => {
     if (!sessionId) return;
@@ -203,6 +219,22 @@ export default function SessionBox({
         开启新对话
       </Button>
 
+      <Input
+        allowClear
+        className="session-search"
+        maxLength={SESSION_SEARCH_MAX_LENGTH}
+        prefix={<SearchOutlined />}
+        placeholder="搜索会话标题或消息"
+        aria-label="搜索会话标题或消息"
+        value={keywordInput}
+        onChange={(event) => setKeywordInput(event.target.value)}
+        onPressEnter={() => setAppliedKeyword(normalizeSessionSearchKeyword(keywordInput))}
+        onClear={() => {
+          setKeywordInput('');
+          setAppliedKeyword('');
+        }}
+      />
+
       <ul className="session-list" ref={listRef} onScroll={onListScroll}>
         {state.list.map((item) => (
           <li
@@ -248,6 +280,19 @@ export default function SessionBox({
             </Dropdown>
           </li>
         ))}
+        {state.loaded && !state.loading && !state.error && appliedKeyword && state.list.length === 0 && (
+          <li className="session-list-empty">
+            <p>没有找到相关会话</p>
+            <Button
+              type="link"
+              onClick={() => {
+                setKeywordInput('');
+                setAppliedKeyword('');
+              }}>
+              清除搜索
+            </Button>
+          </li>
+        )}
         {state.error && (
           <li className="session-list-error" onClick={() => void pagerRef.current?.retry()}>
             {state.error}，点击重试
