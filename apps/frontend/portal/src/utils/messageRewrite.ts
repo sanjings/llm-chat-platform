@@ -87,3 +87,23 @@ export function assignPersistedMessageIds<T extends RewriteMessage>(local: T[], 
   }
   return next;
 }
+
+/** 这次改写是否已经产生可提交的部分助手正文或思考。 */
+export function hasRewritePartialContent<T extends RewriteMessage>(messages: T[], requestId: string): boolean {
+  const assistant = [...messages].reverse().find((msg) => msg.role === 'assistant' && msg.requestId === requestId);
+  return Boolean(assistant?.content?.trim() || assistant?.reasoning?.trim());
+}
+
+/**
+ * 改写流结束后应展示的消息列表。
+ * 官方停止会先 cancel、再等 SSE 自然结束，不一定走 AbortError；
+ * 尚无部分内容时必须恢复改写前历史，不能把乐观改写留在界面上。
+ * 已有部分内容时保留当前列表（后端会提交这次改写）。
+ */
+export function resolveRewriteMessagesAfterStreamEnd<T extends RewriteMessage>(
+  snapshot: T[],
+  current: T[],
+  requestId: string
+): T[] {
+  return hasRewritePartialContent(current, requestId) ? current : snapshot;
+}

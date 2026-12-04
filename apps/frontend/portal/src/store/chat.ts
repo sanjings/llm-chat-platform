@@ -14,7 +14,12 @@ import {
 } from '@/services/swagger/session';
 import { ApiResponseCode } from '@/services/request';
 import { ResponseFormatType } from '@/constants/chat';
-import { applyEditUserMessage, applyRegenerateAssistant, assignPersistedMessageIds } from '@/utils/messageRewrite';
+import {
+  applyEditUserMessage,
+  applyRegenerateAssistant,
+  assignPersistedMessageIds,
+  resolveRewriteMessagesAfterStreamEnd
+} from '@/utils/messageRewrite';
 
 export type Message = PartialKey<
   GetArrayItem<RequestSessionMessagesSessionIdResponse['list']>,
@@ -460,6 +465,27 @@ export const useChatStore = create<ChatState>()((set, get) => {
           rafIds.delete(sessionKey);
         }
         flushDelta();
+
+        // 官方停止先 cancel 再等 SSE 结束，这里会按成功收尾而不是 AbortError。
+        // 尚无部分内容时立刻恢复改写前历史，避免留下「只改了用户句、没有新助手回复」的半截改写。
+        if (isRewrite) {
+          const current = get().messagesBySession[sessionKey] || [];
+          const resolved = resolveRewriteMessagesAfterStreamEnd(snapshot, current, requestId);
+          if (resolved === snapshot) {
+            set((state) => ({
+              messagesBySession: {
+                ...state.messagesBySession,
+                [sessionKey]: snapshot
+              },
+              streamBySession: {
+                ...state.streamBySession,
+                [sessionKey]: { status: 'stopped', requestId: null, error: null }
+              }
+            }));
+            return;
+          }
+        }
+
         removeEmptyAssistant();
 
         const createdSessionId = result.sessionId;
@@ -512,11 +538,8 @@ export const useChatStore = create<ChatState>()((set, get) => {
         if (isRewrite) {
           if (aborted) {
             const current = get().messagesBySession[sessionKey] || [];
-            const assistant = [...current]
-              .reverse()
-              .find((msg) => msg.role === 'assistant' && msg.requestId === requestId);
-            const hasPartial = Boolean(assistant?.content?.trim() || assistant?.reasoning?.trim());
-            if (!hasPartial) {
+            const resolved = resolveRewriteMessagesAfterStreamEnd(snapshot, current, requestId);
+            if (resolved === snapshot) {
               set((state) => ({
                 messagesBySession: {
                   ...state.messagesBySession,

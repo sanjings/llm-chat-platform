@@ -5,7 +5,9 @@ import {
   applyEditUserMessage,
   applyRegenerateAssistant,
   assignPersistedMessageIds,
-  isPersistedMessageId
+  hasRewritePartialContent,
+  isPersistedMessageId,
+  resolveRewriteMessagesAfterStreamEnd
 } from '../src/utils/messageRewrite.ts';
 
 const readPortal = (relativePath: string) =>
@@ -87,6 +89,8 @@ test('请求会带上改写字段；失败时前端恢复快照，后端生成�
   assert.match(api, /regenerateAssistantMessageId/);
   assert.match(store, /isRewrite/);
   assert.match(store, /snapshot/);
+  assert.match(store, /resolveRewriteMessagesAfterStreamEnd/);
+  assert.equal((store.match(/resolveRewriteMessagesAfterStreamEnd/g) || []).length >= 2, true);
   assert.match(item, /编辑/);
   assert.match(item, /重新生成/);
   assert.match(item, /正在生成/);
@@ -97,4 +101,18 @@ test('请求会带上改写字段；失败时前端恢复快照，后端生成�
   assert.match(controller, /reason === 'end' \|\| reason === 'cancel'/);
   assert.doesNotMatch(item, /分支树|多版本对照/);
   assert.doesNotMatch(store, /branchTree|versionCompare/);
+});
+
+test('尚无部分内容时，改写流无论成功收尾还是中止都应恢复原历史', () => {
+  const optimistic = applyEditUserMessage(history, 12, '改写后的第二问', { localId: 'a3', requestId: 'r4' });
+  assert.ok(optimistic);
+  assert.equal(optimistic.length, 4);
+  assert.equal(optimistic[2].content, '改写后的第二问');
+  assert.equal(optimistic[3].content, '');
+  assert.equal(hasRewritePartialContent(optimistic, 'r4'), false);
+  assert.equal(resolveRewriteMessagesAfterStreamEnd(history, optimistic, 'r4'), history);
+
+  const withPartial = optimistic.map((msg) => (msg.requestId === 'r4' ? { ...msg, content: '半截新回复' } : msg));
+  assert.equal(hasRewritePartialContent(withPartial, 'r4'), true);
+  assert.equal(resolveRewriteMessagesAfterStreamEnd(history, withPartial, 'r4'), withPartial);
 });
