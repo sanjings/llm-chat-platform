@@ -11,6 +11,14 @@ import {
   QUOTA_EXHAUSTED_MESSAGE,
   withSessionId
 } from '../utils/quota-exhausted';
+import {
+  ChatRewriteError,
+  parseChatRewrite,
+  rewriteDeleteWhere,
+  type ChatRewriteFields,
+  type PreparedRewrite
+} from '../utils/chat-rewrite';
+import { Role } from 'src/constants/role.const';
 
 /** 和前端约定一致的消息结构 */
 export type ChatStreamMessage = { role: string; content: string };
@@ -361,7 +369,7 @@ export class ChatService {
   /**
    * 1. 解析会话绑定与模型线路，缺密钥时直接拒绝，避免先写入会话
    * 2. 按解析后的模型套用上下文预算并规范化（校验最后一条必须是 user）
-   * 3. 把用户这条话写入数据库
+   * 3. 普通发送把用户这条话写入数据库；就地改写先不改库，等生成成功再提交
    * 4. 向大模型发起流式请求，把 Node 可读流交给 Controller 去 pipe 给浏览器
    */
   async chatStream(
@@ -369,15 +377,19 @@ export class ChatService {
     messages: ChatStreamMessage[],
     sessionId?: string,
     modelId?: string,
-    responseFormat?: ResponseFormat
+    responseFormat?: ResponseFormat,
+    rewriteFields?: ChatRewriteFields
   ) {
-    let effectiveSessionId = sessionId?.trim() || undefined;
+    const requestedSessionId = sessionId?.trim() || undefined;
+    let effectiveSessionId = requestedSessionId;
     let boundModelId: string | null = null;
+    let sessionFound = false;
     if (effectiveSessionId) {
       const binding = await this.sessionService.findSessionForChat(userId, effectiveSessionId);
       if (!binding) {
         effectiveSessionId = undefined;
       } else {
+        sessionFound = true;
         boundModelId = binding.llmModelId?.trim() || null;
       }
     }
@@ -395,6 +407,35 @@ export class ChatService {
     const userContent = normalizedMessages[normalizedMessages.length - 1].content;
     const persistModelId = boundModelId ? undefined : reqModel || model;
 
+    let rewriteIntent;
+    try {
+      rewriteIntent = parseChatRewrite({
+        sessionId: requestedSessionId,
+        editUserMessageId: rewriteFields?.editUserMessageId,
+        regenerateAssistantMessageId: rewriteFields?.regenerateAssistantMessageId
+      });
+    } catch (error) {
+      if (error instanceof ChatRewriteError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
+
+    if (rewriteIntent) {
+      if (!sessionFound || !effectiveSessionId) {
+        throw new BadRequestException('会话不存在');
+      }
+      const rewrite = await this.prepareRewrite(rewriteIntent, userContent);
+      try {
+        const stream = await this.openProviderStream(provider, model, normalizedMessages, key);
+        return { stream, sessionId: effectiveSessionId, provider, rewrite };
+      } catch (error) {
+        const enriched = await attachUpstreamHttpBody(error);
+        // 生成失败时不改已有历史，也不写入额度提示，避免刷新后看起来像改写已成功。
+        throw withSessionId(enriched, effectiveSessionId);
+      }
+    }
+
     const msg = await this.sendMsg(userId, 'user', userContent, effectiveSessionId, {
       llmModelId: persistModelId
     });
@@ -409,6 +450,64 @@ export class ChatService {
       }
       throw withSessionId(enriched, realSessionId);
     }
+  }
+
+  private async prepareRewrite(
+    intent: NonNullable<ReturnType<typeof parseChatRewrite>>,
+    userContent: string
+  ): Promise<PreparedRewrite> {
+    if (intent.type === 'edit') {
+      const row = await this.prisma.message.findFirst({
+        where: { id: intent.userMessageId, sessionId: intent.sessionId }
+      });
+      if (!row) throw new BadRequestException('消息不存在');
+      if (row.role !== Role.USER) throw new BadRequestException('只能编辑用户消息');
+      const content = userContent.trim();
+      if (!content) throw new BadRequestException('编辑内容不能为空');
+      return { type: 'edit', sessionId: intent.sessionId, userMessageId: intent.userMessageId, content };
+    }
+
+    const row = await this.prisma.message.findFirst({
+      where: { id: intent.assistantMessageId, sessionId: intent.sessionId }
+    });
+    if (!row) throw new BadRequestException('消息不存在');
+    if (row.role !== Role.ASSISTANT) throw new BadRequestException('只能重新生成助手消息');
+    return {
+      type: 'regenerate',
+      sessionId: intent.sessionId,
+      assistantMessageId: intent.assistantMessageId
+    };
+  }
+
+  /**
+   * 生成成功后再改写历史：更新/删除目标消息，并写入新的助手回复。
+   * 必须在同一事务里完成，避免只删了后续消息却没有新回复。
+   */
+  async commitRewrite(userId: string, rewrite: PreparedRewrite, content: string, reasoning?: string) {
+    const text = content.trim();
+    const thought = reasoning?.trim();
+    if (!text && !thought) return;
+    if (!(await this.sessionService.existSession(rewrite.sessionId, userId))) {
+      throw new BadRequestException('会话不存在');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      if (rewrite.type === 'edit') {
+        await tx.message.update({
+          where: { id: rewrite.userMessageId },
+          data: { content: rewrite.content }
+        });
+      }
+      await tx.message.deleteMany({ where: rewriteDeleteWhere(rewrite) });
+      await tx.message.create({
+        data: {
+          sessionId: rewrite.sessionId,
+          role: Role.ASSISTANT,
+          content: text,
+          ...(thought ? { reasoning: thought } : {})
+        }
+      });
+    });
   }
 
   /**

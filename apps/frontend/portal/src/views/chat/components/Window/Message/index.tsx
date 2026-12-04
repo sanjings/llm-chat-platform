@@ -9,83 +9,96 @@ export interface ChatBoxRef {
   scrollToBottom: () => void;
 }
 
-const ChatBox = forwardRef<ChatBoxRef, { sessionKey: string; messages: Message[] }>(
-  ({ sessionKey, messages }, forwardedRef) => {
-    const listRef = useRef<HTMLDivElement>(null);
-    const bottomRef = useRef<HTMLDivElement>(null);
-    const shouldAutoScrollRef = useRef(true);
-    const frameRef = useRef<number | null>(null);
-    const [distanceToBottom, setDistanceToBottom] = useState(0);
-    const [viewportHeight, setViewportHeight] = useState(0);
+const ChatBox = forwardRef<
+  ChatBoxRef,
+  {
+    sessionKey: string;
+    sessionId: string | null;
+    messages: Message[];
+    modelId?: string;
+    onSessionUpdated?: () => void;
+  }
+>(({ sessionKey, sessionId, messages, modelId, onSessionUpdated }, forwardedRef) => {
+  const listRef = useRef<HTMLDivElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const shouldAutoScrollRef = useRef(true);
+  const frameRef = useRef<number | null>(null);
+  const [distanceToBottom, setDistanceToBottom] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
 
-    const scrollToBottom = () => {
-      shouldAutoScrollRef.current = true;
+  const scrollToBottom = () => {
+    shouldAutoScrollRef.current = true;
+    const el = listRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  };
+
+  useLayoutEffect(() => {
+    scrollToBottom();
+  }, [sessionKey]);
+
+  useEffect(() => {
+    if (frameRef.current != null) {
+      cancelAnimationFrame(frameRef.current);
+    }
+    frameRef.current = requestAnimationFrame(() => {
+      if (bottomRef.current && shouldAutoScrollRef.current) {
+        bottomRef.current.scrollIntoView({ behavior: 'auto' });
+      }
       const el = listRef.current;
-      if (!el) return;
-      el.scrollTop = el.scrollHeight;
-    };
+      if (el) {
+        setDistanceToBottom(el.scrollHeight - el.scrollTop - el.clientHeight);
+        setViewportHeight(el.clientHeight);
+      }
+      frameRef.current = null;
+    });
+  }, [messages]);
 
-    useLayoutEffect(() => {
-      scrollToBottom();
-    }, [sessionKey]);
-
-    useEffect(() => {
+  useEffect(() => {
+    return () => {
       if (frameRef.current != null) {
         cancelAnimationFrame(frameRef.current);
       }
-      frameRef.current = requestAnimationFrame(() => {
-        if (bottomRef.current && shouldAutoScrollRef.current) {
-          bottomRef.current.scrollIntoView({ behavior: 'auto' });
-        }
-        const el = listRef.current;
-        if (el) {
-          setDistanceToBottom(el.scrollHeight - el.scrollTop - el.clientHeight);
-          setViewportHeight(el.clientHeight);
-        }
-        frameRef.current = null;
-      });
-    }, [messages]);
-
-    useEffect(() => {
-      return () => {
-        if (frameRef.current != null) {
-          cancelAnimationFrame(frameRef.current);
-        }
-      };
-    }, []);
-
-    useImperativeHandle(forwardedRef, () => ({
-      scrollToBottom
-    }));
-
-    const onScroll = () => {
-      const el = listRef.current;
-      if (!el) return;
-      const threshold = 80;
-      const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-      shouldAutoScrollRef.current = distanceToBottom <= threshold;
-      setDistanceToBottom(distanceToBottom);
-      setViewportHeight(el.clientHeight);
     };
+  }, []);
 
-    const showDown = useMemo(() => {
-      if (!isMobile || messages.length === 0) return false;
-      return distanceToBottom > viewportHeight;
-    }, [distanceToBottom, messages.length, viewportHeight]);
+  useImperativeHandle(forwardedRef, () => ({
+    scrollToBottom
+  }));
 
-    return (
-      <div className="message-container">
-        <div className="message-list" ref={listRef} onScroll={onScroll}>
-          {messages?.map((m, i) => (
-            <MsgItem key={m.localId || m.id || `${m.role}-${i}`} msg={m} />
-          ))}
-          <div ref={bottomRef} />
-        </div>
-        {showDown && <UpCircleOutlined className="bottom-icon" onClick={scrollToBottom} />}
+  const onScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    const threshold = 80;
+    const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    shouldAutoScrollRef.current = distanceToBottom <= threshold;
+    setDistanceToBottom(distanceToBottom);
+    setViewportHeight(el.clientHeight);
+  };
+
+  const showDown = useMemo(() => {
+    if (!isMobile || messages.length === 0) return false;
+    return distanceToBottom > viewportHeight;
+  }, [distanceToBottom, messages.length, viewportHeight]);
+
+  return (
+    <div className="message-container">
+      <div className="message-list" ref={listRef} onScroll={onScroll}>
+        {messages?.map((m, i) => (
+          <MsgItem
+            key={m.localId || m.id || `${m.role}-${i}`}
+            msg={m}
+            sessionId={sessionId}
+            modelId={modelId}
+            onSessionUpdated={onSessionUpdated}
+          />
+        ))}
+        <div ref={bottomRef} />
       </div>
-    );
-  }
-);
+      {showDown && <UpCircleOutlined className="bottom-icon" onClick={scrollToBottom} />}
+    </div>
+  );
+});
 
 ChatBox.displayName = 'ChatBox';
 

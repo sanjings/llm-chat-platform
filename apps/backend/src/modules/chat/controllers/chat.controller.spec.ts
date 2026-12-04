@@ -56,17 +56,36 @@ const parseErrorEvents = (text: string) =>
       return JSON.parse(dataLine?.replace(/^data:\s*/, '') || '{}') as Record<string, unknown>;
     });
 
-const setup = (saveAssistantMsg = jest.fn().mockResolvedValue(undefined)) => {
+const setup = (
+  saveAssistantMsg?: jest.Mock,
+  options?: {
+    rewrite?: {
+      type: 'edit' | 'regenerate';
+      sessionId: string;
+      userMessageId?: number;
+      assistantMessageId?: number;
+      content?: string;
+    };
+  }
+) => {
+  const save = saveAssistantMsg ?? jest.fn().mockResolvedValue(undefined);
   const stream = new EventEmitter() as FakeStream;
   stream.destroy = jest.fn();
+  const commitRewrite = jest.fn().mockResolvedValue(undefined);
   const chatService = {
-    chatStream: jest.fn().mockResolvedValue({ stream, sessionId: 'session-1', provider: 'openai_compatible' }),
-    saveAssistantMsg
+    chatStream: jest.fn().mockResolvedValue({
+      stream,
+      sessionId: 'session-1',
+      provider: 'openai_compatible',
+      ...(options?.rewrite ? { rewrite: options.rewrite } : {})
+    }),
+    saveAssistantMsg: save,
+    commitRewrite
   };
   const controller = new ChatController(chatService as never);
   const response = new FakeResponse();
 
-  return { controller, chatService, response, saveAssistantMsg, stream };
+  return { controller, chatService, response, saveAssistantMsg: save, commitRewrite, stream };
 };
 
 const start = async (controller: ChatController, response: FakeResponse) => {
@@ -388,5 +407,94 @@ describe('chat stream failure and interruption', () => {
     expect(response.headers['Content-Type']).toBe('application/json; charset=utf-8');
     expect(saveAssistantMsg).not.toHaveBeenCalled();
     expect(response.writableEnded).toBe(true);
+  });
+});
+
+describe('chat stream rewrite persistence', () => {
+  const editRewrite = {
+    type: 'edit' as const,
+    sessionId: 'session-1',
+    userMessageId: 12,
+    content: '改写后的问题'
+  };
+
+  it('commits the rewrite on successful end and does not append a second assistant row', async () => {
+    const { controller, response, saveAssistantMsg, commitRewrite, stream } = setup(undefined, {
+      rewrite: editRewrite
+    });
+    await start(controller, response);
+
+    stream.emit('data', modelChunk('新的回答'));
+    stream.emit('end');
+    await tick();
+
+    expect(commitRewrite).toHaveBeenCalledTimes(1);
+    expect(commitRewrite).toHaveBeenCalledWith('user-1', editRewrite, '新的回答', '');
+    expect(saveAssistantMsg).not.toHaveBeenCalled();
+    expect(response.writableEnded).toBe(true);
+  });
+
+  it('commits a rewrite when the user stops after some content was generated', async () => {
+    const { controller, response, saveAssistantMsg, commitRewrite, stream, chatService } = setup(undefined, {
+      rewrite: editRewrite
+    });
+    await start(controller, response);
+
+    stream.emit('data', modelChunk('停在这里'));
+    await controller.cancelStream({ sessionId: 'session-1' } as never, { sub: 'user-1' } as never);
+    await tick();
+
+    expect(commitRewrite).toHaveBeenCalledTimes(1);
+    expect(commitRewrite).toHaveBeenCalledWith('user-1', editRewrite, '停在这里', '');
+    expect(saveAssistantMsg).not.toHaveBeenCalled();
+    expect(chatService.commitRewrite).toHaveBeenCalled();
+  });
+
+  it('does not mutate history when a mid-stream error happens during rewrite', async () => {
+    const { controller, response, saveAssistantMsg, commitRewrite, stream } = setup(undefined, {
+      rewrite: editRewrite
+    });
+    await start(controller, response);
+
+    stream.emit('data', modelChunk('写到一半'));
+    stream.emit('error', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
+    await tick();
+
+    expect(commitRewrite).not.toHaveBeenCalled();
+    expect(saveAssistantMsg).not.toHaveBeenCalled();
+    expect(parseErrorEvents(response.text)).toEqual([
+      expect.objectContaining({ code: 'connection_closed', message: expect.stringContaining('连接中断') })
+    ]);
+  });
+
+  it('does not persist a quota notice as a successful rewrite', async () => {
+    const { controller, response, saveAssistantMsg, commitRewrite, stream } = setup(undefined, {
+      rewrite: editRewrite
+    });
+    await start(controller, response);
+
+    stream.emit('data', modelChunk('额度用完前'));
+    stream.emit('data', upstreamErrorChunk('Insufficient Balance'));
+    await tick();
+
+    expect(commitRewrite).not.toHaveBeenCalled();
+    expect(saveAssistantMsg).not.toHaveBeenCalled();
+    expect(parseErrorEvents(response.text)).toEqual([
+      expect.objectContaining({ code: QUOTA_EXHAUSTED_CODE, message: QUOTA_EXHAUSTED_MESSAGE })
+    ]);
+  });
+
+  it('does not commit a rewrite when the client disconnects mid-stream', async () => {
+    const { controller, response, saveAssistantMsg, commitRewrite, stream } = setup(undefined, {
+      rewrite: editRewrite
+    });
+    await start(controller, response);
+
+    stream.emit('data', modelChunk('断开前的正文'));
+    response.emit('close');
+    await tick();
+
+    expect(commitRewrite).not.toHaveBeenCalled();
+    expect(saveAssistantMsg).not.toHaveBeenCalled();
   });
 });

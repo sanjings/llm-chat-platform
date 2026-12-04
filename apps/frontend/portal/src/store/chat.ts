@@ -14,6 +14,7 @@ import {
 } from '@/services/swagger/session';
 import { ApiResponseCode } from '@/services/request';
 import { ResponseFormatType } from '@/constants/chat';
+import { applyEditUserMessage, applyRegenerateAssistant, assignPersistedMessageIds } from '@/utils/messageRewrite';
 
 export type Message = PartialKey<
   GetArrayItem<RequestSessionMessagesSessionIdResponse['list']>,
@@ -38,6 +39,8 @@ type SessionStreamState = {
 type SendMessageOptions = {
   onSessionCreated?: (sessionId: string) => void;
   onSessionUpdated?: () => void;
+  editUserMessageId?: number;
+  regenerateAssistantMessageId?: number;
 };
 
 type ChatState = {
@@ -300,35 +303,53 @@ export const useChatStore = create<ChatState>()((set, get) => {
     },
 
     sendMessage: async (sessionId, text, modelId, responseFormat = ResponseFormatType.MARKDOWN, options) => {
+      const editUserMessageId = options?.editUserMessageId;
+      const regenerateAssistantMessageId = options?.regenerateAssistantMessageId;
+      const isRewrite = editUserMessageId != null || regenerateAssistantMessageId != null;
       const content = text.trim();
-      if (!content) return;
+      if (isRewrite) {
+        if (!sessionId) return;
+        if (editUserMessageId != null && !content) return;
+      } else if (!content) {
+        return;
+      }
 
       const sessionKey = getSessionKey(sessionId);
       const requestId = createLocalId();
       const userLocalId = createLocalId();
       const assistantLocalId = createLocalId();
       const controller = new AbortController();
+      const snapshot = [...(get().messagesBySession[sessionKey] || [])];
+      const assistantPlaceholder = { localId: assistantLocalId, requestId };
+      let nextMessages: Message[] | null = null;
+      if (editUserMessageId != null) {
+        nextMessages = applyEditUserMessage(snapshot, editUserMessageId, content, assistantPlaceholder);
+      } else if (regenerateAssistantMessageId != null) {
+        nextMessages = applyRegenerateAssistant(snapshot, regenerateAssistantMessageId, assistantPlaceholder);
+      } else {
+        nextMessages = [
+          ...snapshot,
+          { role: 'user', content, localId: userLocalId },
+          { role: 'assistant', content: '', localId: assistantLocalId, requestId }
+        ];
+      }
+      if (!nextMessages) return;
 
       controllers.get(sessionKey)?.abort();
       controllers.set(sessionKey, controller);
       streamBackendSessionIds.delete(sessionKey);
       buffers.set(sessionKey, emptyPending());
 
-      set((state) => {
-        const prev = state.messagesBySession[sessionKey] || [];
-        const userMsg: Message = { role: 'user', content, localId: userLocalId };
-        const assistantMsg: Message = { role: 'assistant', content: '', localId: assistantLocalId, requestId };
-        return {
-          messagesBySession: {
-            ...state.messagesBySession,
-            [sessionKey]: [...prev, userMsg, assistantMsg]
-          },
-          streamBySession: {
-            ...state.streamBySession,
-            [sessionKey]: { status: 'streaming', requestId, error: null }
-          }
-        };
-      });
+      set((state) => ({
+        messagesBySession: {
+          ...state.messagesBySession,
+          [sessionKey]: nextMessages
+        },
+        streamBySession: {
+          ...state.streamBySession,
+          [sessionKey]: { status: 'streaming', requestId, error: null }
+        }
+      }));
 
       const flushDelta = () => {
         const pending = buffers.get(sessionKey) || emptyPending();
@@ -402,6 +423,25 @@ export const useChatStore = create<ChatState>()((set, get) => {
         });
       };
 
+      const syncPersistedIds = async (targetSessionId: string) => {
+        try {
+          const res = await requestSessionMessagesSessionId({ sessionId: targetSessionId });
+          if (res.code !== ApiResponseCode.SUCCESS) return;
+          const server = (res.data.list || []).map((msg) => ({
+            ...msg,
+            localId: String(msg.id || createLocalId())
+          }));
+          set((state) => ({
+            messagesBySession: {
+              ...state.messagesBySession,
+              [targetSessionId]: assignPersistedMessageIds(state.messagesBySession[targetSessionId] || [], server)
+            }
+          }));
+        } catch {
+          // 补 id 失败不影响当前气泡，刷新后仍可对齐。
+        }
+      };
+
       try {
         const baseMessages = get().messagesBySession[sessionKey] || [];
         const normalizedPayload = buildRequestMessages(baseMessages);
@@ -409,6 +449,8 @@ export const useChatStore = create<ChatState>()((set, get) => {
           modelId,
           responseFormat,
           signal: controller.signal,
+          editUserMessageId,
+          regenerateAssistantMessageId,
           // 响应头一到就登记后端会话 ID：停止按钮要用它发起协作取消（草稿会话此刻还没有 sessionId）。
           onSessionId: (createdId) => streamBackendSessionIds.set(sessionKey, createdId)
         });
@@ -447,6 +489,10 @@ export const useChatStore = create<ChatState>()((set, get) => {
             }
           }));
         }
+        const persistedSessionId = sessionId || createdSessionId;
+        if (persistedSessionId) {
+          await syncPersistedIds(persistedSessionId);
+        }
         options?.onSessionUpdated?.();
       } catch (error) {
         if (rafIds.has(sessionKey)) {
@@ -463,10 +509,55 @@ export const useChatStore = create<ChatState>()((set, get) => {
           (isQuotaExhausted(error) ||
             (error instanceof ChatRequestError && error.code === QUOTA_EXHAUSTED_CODE) ||
             (error instanceof ChatStreamError && error.code === QUOTA_EXHAUSTED_CODE));
-        if (!aborted) {
+        if (isRewrite) {
+          if (aborted) {
+            const current = get().messagesBySession[sessionKey] || [];
+            const assistant = [...current]
+              .reverse()
+              .find((msg) => msg.role === 'assistant' && msg.requestId === requestId);
+            const hasPartial = Boolean(assistant?.content?.trim() || assistant?.reasoning?.trim());
+            if (!hasPartial) {
+              set((state) => ({
+                messagesBySession: {
+                  ...state.messagesBySession,
+                  [sessionKey]: snapshot
+                },
+                streamBySession: {
+                  ...state.streamBySession,
+                  [sessionKey]: { status: 'stopped', requestId: null, error: null }
+                }
+              }));
+            } else {
+              set((state) => ({
+                streamBySession: {
+                  ...state.streamBySession,
+                  [sessionKey]: { status: 'stopped', requestId: null, error: null }
+                }
+              }));
+              if (sessionId) await syncPersistedIds(sessionId);
+            }
+          } else {
+            message.error(quotaFailed ? QUOTA_EXHAUSTED_MESSAGE : reason || '请求失败');
+            set((state) => ({
+              messagesBySession: {
+                ...state.messagesBySession,
+                [sessionKey]: snapshot
+              },
+              streamBySession: {
+                ...state.streamBySession,
+                [sessionKey]: {
+                  status: 'error',
+                  requestId: null,
+                  error: quotaFailed ? QUOTA_EXHAUSTED_MESSAGE : reason || '请求失败'
+                }
+              }
+            }));
+          }
+        } else if (!aborted) {
           message.error(quotaFailed ? QUOTA_EXHAUSTED_MESSAGE : reason || '请求失败');
         }
-        if (quotaFailed) {
+        // 改写失败已恢复原历史并给出提示，不再把额度提示写进新气泡。
+        if (!isRewrite && quotaFailed) {
           set((state) => {
             const prev = state.messagesBySession[sessionKey] || [];
             const next = [...prev];

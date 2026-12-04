@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsArray, IsIn, IsNotEmpty, IsOptional, IsString, ValidateNested } from 'class-validator';
+import { IsArray, IsIn, IsInt, IsNotEmpty, IsOptional, IsPositive, IsString, ValidateNested } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { MESSAGE_ROLE_WIRE, type MessageRoleWire } from 'src/constants/role.const';
 
@@ -45,6 +45,28 @@ export class ChatDto {
   @IsOptional()
   @IsIn(RESPONSE_FORMAT_WIRE, { message: 'responseFormat 须为 text / markdown' })
   responseFormat?: ResponseFormatWire;
+
+  /**
+   * 就地编辑该条已发送的用户消息，并在生成成功后用新结果替换其后的消息。
+   * 须同时提供 sessionId；不可与 regenerateAssistantMessageId 同时传。
+   */
+  @ApiPropertyOptional({ example: 12 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'editUserMessageId 须为整数' })
+  @IsPositive({ message: 'editUserMessageId 须为正整数' })
+  editUserMessageId?: number;
+
+  /**
+   * 重新生成该条助手消息，并在生成成功后用新结果替换该条及其后的消息。
+   * 须同时提供 sessionId；不可与 editUserMessageId 同时传。
+   */
+  @ApiPropertyOptional({ example: 15 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'regenerateAssistantMessageId 须为整数' })
+  @IsPositive({ message: 'regenerateAssistantMessageId 须为正整数' })
+  regenerateAssistantMessageId?: number;
 }
 
 export class ChatStreamCancelDto {

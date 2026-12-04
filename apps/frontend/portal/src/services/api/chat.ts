@@ -43,6 +43,8 @@ export async function requestChat(
     signal?: AbortSignal;
     responseFormat?: ResponseFormatType;
     onSessionId?: (sessionId: string) => void;
+    editUserMessageId?: number;
+    regenerateAssistantMessageId?: number;
   }
 ) {
   const token = safeParse(getCache('STORE_USER'))?.state?.token;
@@ -57,7 +59,11 @@ export async function requestChat(
       messages,
       sessionId,
       ...(options?.modelId ? { modelId: options.modelId } : {}),
-      ...(options?.responseFormat ? { responseFormat: options.responseFormat } : {})
+      ...(options?.responseFormat ? { responseFormat: options.responseFormat } : {}),
+      ...(options?.editUserMessageId != null ? { editUserMessageId: options.editUserMessageId } : {}),
+      ...(options?.regenerateAssistantMessageId != null
+        ? { regenerateAssistantMessageId: options.regenerateAssistantMessageId }
+        : {})
     })
   });
   const contentType = res.headers.get('content-type') || '';

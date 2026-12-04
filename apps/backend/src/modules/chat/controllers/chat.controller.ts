@@ -60,7 +60,12 @@ export class ChatController {
         body.messages,
         body.sessionId,
         body.modelId,
-        body.responseFormat
+        body.responseFormat,
+        {
+          sessionId: body.sessionId,
+          editUserMessageId: body.editUserMessageId,
+          regenerateAssistantMessageId: body.regenerateAssistantMessageId
+        }
       );
     } catch (error) {
       // 参数/权限类异常保持 Nest 原有响应；上游超时、连不上、额度用尽等在这里给出明确 JSON 错误。
@@ -79,7 +84,7 @@ export class ChatController {
       return;
     }
 
-    const { stream, sessionId, provider } = chatResult;
+    const { stream, sessionId, provider, rewrite } = chatResult;
     const sseState: AssistantSseState = { lineBuf: '', content: '', reasoning: '', reasoningCursor: '' };
 
     /** end / error / 客户端断开只会落库一次，避免重复助手消息。 */
@@ -99,10 +104,24 @@ export class ChatController {
       res.write(formatChatStreamError(code, message));
     };
 
-    /** 正文或思考有其一就算已生成内容；两者都空才无需保存。 */
-    const saveAssistantIfAny = async (): Promise<boolean> => {
+    /**
+     * 正文或思考有其一就算已生成内容；两者都空才无需保存。
+     * 就地改写只在生成成功（或用户主动停止且已有内容）时提交，失败和断线都保持原历史。
+     */
+    const saveAssistantIfAny = async (commitRewrite = false): Promise<boolean> => {
       flushTrailingLine();
-      if (!sseState.content.trim() && !sseState.reasoning.trim()) return true;
+      const hasContent = Boolean(sseState.content.trim() || sseState.reasoning.trim());
+      if (rewrite) {
+        if (!commitRewrite || !hasContent) return true;
+        try {
+          await this.chatService.commitRewrite(user.sub, rewrite, sseState.content, sseState.reasoning);
+          return true;
+        } catch (error) {
+          this.logger.error(`提交改写历史失败，sessionId=${sessionId}`, error as Error);
+          return false;
+        }
+      }
+      if (!hasContent) return true;
       try {
         await this.chatService.saveAssistantMsg(user.sub, sessionId, sseState.content, sseState.reasoning);
         return true;
@@ -118,9 +137,9 @@ export class ChatController {
       this.activeStreams.delete(sessionId);
 
       if (reason === 'disconnect') {
-        // 浏览器已经断开，写不了提示；尽力把已生成的内容落库即可。
+        // 浏览器已经断开，写不了提示。普通发送尽力落库；就地改写不提交，避免刷新后出现半成功的错误历史。
         clientDisconnected = true;
-        await saveAssistantIfAny();
+        await saveAssistantIfAny(false);
         return;
       }
 
@@ -134,7 +153,7 @@ export class ChatController {
         return;
       }
 
-      const saved = await saveAssistantIfAny();
+      const saved = await saveAssistantIfAny(reason === 'end' || reason === 'cancel');
       if (reason === 'error') {
         const failure = failureOverride ?? classifyStreamError(error);
         writeErrorEvent(failure.code, failure.message);

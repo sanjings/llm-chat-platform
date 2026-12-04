@@ -62,7 +62,16 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
             <Skeleton active paragraph={{ rows: 8 }} title={false} />
           </div>
         ) : (
-          !isEmptyView && <ChatMessage ref={chatBoxRef} sessionKey={sessionKey} messages={messages} />
+          !isEmptyView && (
+            <ChatMessage
+              ref={chatBoxRef}
+              sessionKey={sessionKey}
+              sessionId={sessionId}
+              messages={messages}
+              modelId={curSession?.llmModelId?.trim() || curModel}
+              onSessionUpdated={onSessionUpdated}
+            />
+          )
         )}
         <div>
           {centeredLayout ? (

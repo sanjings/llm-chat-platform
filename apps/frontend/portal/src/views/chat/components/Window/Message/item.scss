@@ -39,4 +39,68 @@
   &--failure {
     color: var(--ant-color-warning, #d48806);
   }
+
+  &__body {
+    white-space: pre-wrap;
+  }
+
+  &__status {
+    margin-bottom: 6px;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--text-secondary);
+  }
+
+  &__editor {
+    display: block;
+    width: 100%;
+    min-width: 220px;
+    min-height: 88px;
+    padding: 8px 10px;
+    font: inherit;
+    font-size: 15px;
+    line-height: 1.6;
+    color: inherit;
+    resize: vertical;
+    outline: none;
+    background: var(--surface-muted, transparent);
+    border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.15));
+    border-radius: 8px;
+  }
+
+  &__actions {
+    display: flex;
+    gap: 12px;
+    justify-content: flex-end;
+    margin-top: 6px;
+  }
+
+  &__action {
+    padding: 0;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--text-secondary);
+    cursor: pointer;
+    background: none;
+    border: 0;
+
+    &:hover:not(:disabled) {
+      color: var(--app-text);
+    }
+
+    &:disabled {
+      cursor: not-allowed;
+      opacity: 0.5;
+    }
+
+    &--primary {
+      color: var(--app-text);
+    }
+  }
+
+  &--editing,
+  &--generating {
+    outline: 1px dashed var(--border-subtle, rgba(0, 0, 0, 0.2));
+    outline-offset: 4px;
+  }
 }

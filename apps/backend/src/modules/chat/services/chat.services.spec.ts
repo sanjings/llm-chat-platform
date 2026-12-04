@@ -606,3 +606,212 @@ describe('chat model routing', () => {
     expect(roles).toEqual(['USER']);
   });
 });
+
+describe('chat rewrite', () => {
+  const createRewriteChat = (session: { llmModelId: string | null } | null = { llmModelId: 'qwen3.8-flash' }) => {
+    const http = { post: jest.fn(() => of({ data: { on() {} } })) };
+    const sessionService = {
+      findSessionForChat: jest.fn(async () => session),
+      existSession: jest.fn(async () => Boolean(session)),
+      createSession: jest.fn(async () => ({ id: 'created-session' })),
+      setSessionLlmModelIdIfNull: jest.fn(async () => undefined)
+    };
+    const tx = {
+      message: {
+        update: jest.fn(async () => ({})),
+        deleteMany: jest.fn(async () => ({ count: 2 })),
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: 99, ...data }))
+      }
+    };
+    const prisma = {
+      message: {
+        findFirst: jest.fn(),
+        create: jest.fn(async ({ data }: { data: { sessionId: string; role: string; content: string } }) => ({
+          id: 1,
+          sessionId: data.sessionId,
+          role: data.role,
+          content: data.content
+        })),
+        update: tx.message.update,
+        deleteMany: tx.message.deleteMany
+      },
+      $transaction: jest.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx))
+    };
+    const chat = new ChatService(sessionService as never, prisma as never, http as never);
+    return { chat, http, sessionService, prisma, tx };
+  };
+
+  const userRow = { id: 12, sessionId: 'session-1', role: 'USER', content: '原问题' };
+  const assistantRow = { id: 15, sessionId: 'session-1', role: 'ASSISTANT', content: '原回答' };
+
+  beforeEach(() => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+  });
+
+  it('opens a rewrite stream without inserting a new user message', async () => {
+    const { chat, http, prisma, sessionService } = createRewriteChat();
+    prisma.message.findFirst.mockResolvedValue(userRow);
+
+    const result = await chat.chatStream(
+      'user-1',
+      [{ role: 'user', content: '改写后的问题' }],
+      'session-1',
+      'qwen3.8-flash',
+      undefined,
+      { editUserMessageId: 12 }
+    );
+
+    expect(result.sessionId).toBe('session-1');
+    expect(result.rewrite).toEqual({
+      type: 'edit',
+      sessionId: 'session-1',
+      userMessageId: 12,
+      content: '改写后的问题'
+    });
+    expect(prisma.message.create).not.toHaveBeenCalled();
+    expect(sessionService.createSession).not.toHaveBeenCalled();
+    expect(sessionService.setSessionLlmModelIdIfNull).not.toHaveBeenCalled();
+    expect(http.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('prepares assistant regeneration without deleting history before the stream starts', async () => {
+    const { chat, prisma, tx } = createRewriteChat();
+    prisma.message.findFirst.mockResolvedValue(assistantRow);
+
+    const result = await chat.chatStream(
+      'user-1',
+      [
+        { role: 'user', content: '原问题' },
+        { role: 'assistant', content: '原回答' },
+        { role: 'user', content: '原问题' }
+      ],
+      'session-1',
+      'qwen3.8-flash',
+      undefined,
+      { regenerateAssistantMessageId: 15 }
+    );
+
+    expect(result.rewrite).toEqual({
+      type: 'regenerate',
+      sessionId: 'session-1',
+      assistantMessageId: 15
+    });
+    expect(prisma.message.create).not.toHaveBeenCalled();
+    expect(tx.message.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects rewrite when the session does not exist', async () => {
+    const { chat, http, prisma } = createRewriteChat(null);
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '改写' }], 'missing', 'qwen3.8-flash', undefined, {
+        editUserMessageId: 12
+      })
+    ).rejects.toThrow('会话不存在');
+    expect(http.post).not.toHaveBeenCalled();
+    expect(prisma.message.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects setting both rewrite fields, missing sessionId, or the wrong message role', async () => {
+    const { chat, prisma } = createRewriteChat();
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '改写' }], 'session-1', undefined, undefined, {
+        editUserMessageId: 12,
+        regenerateAssistantMessageId: 15
+      })
+    ).rejects.toThrow('不能同时编辑用户消息并重新生成助手消息');
+
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '改写' }], undefined, undefined, undefined, {
+        editUserMessageId: 12
+      })
+    ).rejects.toThrow('改写已发送消息时必须指定会话');
+
+    prisma.message.findFirst.mockResolvedValue({ ...userRow, role: 'ASSISTANT' });
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '改写' }], 'session-1', undefined, undefined, {
+        editUserMessageId: 12
+      })
+    ).rejects.toThrow('只能编辑用户消息');
+
+    prisma.message.findFirst.mockResolvedValue(null);
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '原问题' }], 'session-1', undefined, undefined, {
+        regenerateAssistantMessageId: 15
+      })
+    ).rejects.toThrow('消息不存在');
+  });
+
+  it('does not persist a quota notice when opening a rewrite stream fails', async () => {
+    const { chat, http, prisma, tx } = createRewriteChat();
+    prisma.message.findFirst.mockResolvedValue(userRow);
+    http.post.mockReturnValue(
+      throwError(() => ({
+        message: 'Request failed with status code 403',
+        response: {
+          status: 403,
+          data: { error: { message: 'Free quota exhausted', code: 'Arrearage' } }
+        }
+      }))
+    );
+
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '改写后的问题' }], 'session-1', 'qwen3.8-flash', undefined, {
+        editUserMessageId: 12
+      })
+    ).rejects.toMatchObject({ sessionId: 'session-1' });
+
+    expect(prisma.message.create).not.toHaveBeenCalled();
+    expect(tx.message.update).not.toHaveBeenCalled();
+    expect(tx.message.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('commits an edit by updating the user message, deleting later rows, and saving the new assistant', async () => {
+    const { chat, tx, sessionService } = createRewriteChat();
+    await chat.commitRewrite(
+      'user-1',
+      { type: 'edit', sessionId: 'session-1', userMessageId: 12, content: '改写后的问题' },
+      '新的回答'
+    );
+
+    expect(sessionService.existSession).toHaveBeenCalledWith('session-1', 'user-1');
+    expect(tx.message.update).toHaveBeenCalledWith({
+      where: { id: 12 },
+      data: { content: '改写后的问题' }
+    });
+    expect(tx.message.deleteMany).toHaveBeenCalledWith({
+      where: { sessionId: 'session-1', id: { gt: 12 } }
+    });
+    expect(tx.message.create).toHaveBeenCalledWith({
+      data: { sessionId: 'session-1', role: 'ASSISTANT', content: '新的回答' }
+    });
+  });
+
+  it('commits a regeneration by deleting the target assistant and later messages in the same session', async () => {
+    const { chat, tx } = createRewriteChat();
+    await chat.commitRewrite(
+      'user-1',
+      { type: 'regenerate', sessionId: 'session-1', assistantMessageId: 15 },
+      '新的回答',
+      '思考'
+    );
+
+    expect(tx.message.update).not.toHaveBeenCalled();
+    expect(tx.message.deleteMany).toHaveBeenCalledWith({
+      where: { sessionId: 'session-1', id: { gte: 15 } }
+    });
+    expect(tx.message.create).toHaveBeenCalledWith({
+      data: { sessionId: 'session-1', role: 'ASSISTANT', content: '新的回答', reasoning: '思考' }
+    });
+  });
+
+  it('still rejects a model switch during rewrite', async () => {
+    const { chat, http } = createRewriteChat({ llmModelId: 'qwen3.7-plus' });
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '改写' }], 'session-1', 'qwen3.8-flash', undefined, {
+        editUserMessageId: 12
+      })
+    ).rejects.toThrow('当前会话已绑定模型');
+    expect(http.post).not.toHaveBeenCalled();
+  });
+});
