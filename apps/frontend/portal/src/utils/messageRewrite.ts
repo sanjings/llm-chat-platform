@@ -96,14 +96,19 @@ export function hasRewritePartialContent<T extends RewriteMessage>(messages: T[]
 
 /**
  * 改写流结束后应展示的消息列表。
- * 官方停止会先 cancel、再等 SSE 自然结束，不一定走 AbortError；
- * 尚无部分内容时必须恢复改写前历史，不能把乐观改写留在界面上。
- * 已有部分内容时保留当前列表（后端会提交这次改写）。
+ * 若用户已点击停止，以那一刻是否已有可见的部分内容为准，忽略随后到达的增量；
+ * 未点击停止时，仍按当前列表是否已有部分内容判断。
+ * 当时没有部分内容必须恢复改写前历史；当时已有则保留当前列表（后端会提交这次改写）。
  */
 export function resolveRewriteMessagesAfterStreamEnd<T extends RewriteMessage>(
   snapshot: T[],
   current: T[],
-  requestId: string
+  requestId: string,
+  options?: { hadPartialAtStop?: boolean }
 ): T[] {
-  return hasRewritePartialContent(current, requestId) ? current : snapshot;
+  const hadPartial =
+    typeof options?.hadPartialAtStop === 'boolean'
+      ? options.hadPartialAtStop
+      : hasRewritePartialContent(current, requestId);
+  return hadPartial ? current : snapshot;
 }

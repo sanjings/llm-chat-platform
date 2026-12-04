@@ -91,6 +91,8 @@ test('请求会带上改写字段；失败时前端恢复快照，后端生成�
   assert.match(store, /snapshot/);
   assert.match(store, /resolveRewriteMessagesAfterStreamEnd/);
   assert.equal((store.match(/resolveRewriteMessagesAfterStreamEnd/g) || []).length >= 2, true);
+  assert.match(store, /hadPartialAtStop/);
+  assert.match(store, /hasRewritePartialContent/);
   assert.match(item, /编辑/);
   assert.match(item, /重新生成/);
   assert.match(item, /正在生成/);
@@ -115,4 +117,13 @@ test('尚无部分内容时，改写流无论成功收尾还是中止都应恢�
   const withPartial = optimistic.map((msg) => (msg.requestId === 'r4' ? { ...msg, content: '半截新回复' } : msg));
   assert.equal(hasRewritePartialContent(withPartial, 'r4'), true);
   assert.equal(resolveRewriteMessagesAfterStreamEnd(history, withPartial, 'r4'), withPartial);
+});
+
+test('点击停止时没有可见部分内容，随后到达的增量也不能留下改写', () => {
+  const optimistic = applyEditUserMessage(history, 12, '改写后的第二问', { localId: 'a3', requestId: 'r4' });
+  assert.ok(optimistic);
+  const late = optimistic.map((msg) => (msg.requestId === 'r4' ? { ...msg, content: '晚到的片段' } : msg));
+  assert.equal(hasRewritePartialContent(late, 'r4'), true);
+  assert.equal(resolveRewriteMessagesAfterStreamEnd(history, late, 'r4', { hadPartialAtStop: false }), history);
+  assert.equal(resolveRewriteMessagesAfterStreamEnd(history, late, 'r4', { hadPartialAtStop: true }), late);
 });
