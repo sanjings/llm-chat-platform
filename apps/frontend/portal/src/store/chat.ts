@@ -2,12 +2,8 @@ import { message } from 'antd';
 import { create } from 'zustand';
 import { CANCEL_STREAM_GRACE_MS, ChatRequestError, requestCancelChatStream, requestChat } from '@/services/api/chat';
 import { ChatStreamError } from '@/utils/stream';
-import {
-  appendQuotaNotice,
-  isQuotaExhausted,
-  QUOTA_EXHAUSTED_CODE,
-  QUOTA_EXHAUSTED_MESSAGE
-} from '@/utils/quotaExhausted';
+import { appendQuotaNotice, isQuotaExhausted, QUOTA_EXHAUSTED_CODE } from '@/utils/quotaExhausted';
+import { isInvalidApiKey, INVALID_API_KEY_CODE, resolveChatFailureMessage } from '@/utils/invalidApiKey';
 import {
   requestSessionMessagesSessionId,
   type RequestSessionMessagesSessionIdResponse
@@ -587,6 +583,13 @@ export const useChatStore = create<ChatState>()((set, get) => {
           (isQuotaExhausted(error) ||
             (error instanceof ChatRequestError && error.code === QUOTA_EXHAUSTED_CODE) ||
             (error instanceof ChatStreamError && error.code === QUOTA_EXHAUSTED_CODE));
+        const invalidKey =
+          !aborted &&
+          !quotaFailed &&
+          (isInvalidApiKey(error) ||
+            (error instanceof ChatRequestError && error.code === INVALID_API_KEY_CODE) ||
+            (error instanceof ChatStreamError && error.code === INVALID_API_KEY_CODE));
+        const failureMessage = resolveChatFailureMessage(reason, { quotaFailed, invalidKey });
         if (isRewrite) {
           if (aborted) {
             const current = get().messagesBySession[sessionKey] || [];
@@ -614,7 +617,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
               if (sessionId) await syncPersistedIds(sessionId);
             }
           } else {
-            message.error(quotaFailed ? QUOTA_EXHAUSTED_MESSAGE : reason || '请求失败');
+            message.error(failureMessage);
             set((state) => ({
               messagesBySession: {
                 ...state.messagesBySession,
@@ -625,13 +628,13 @@ export const useChatStore = create<ChatState>()((set, get) => {
                 [sessionKey]: {
                   status: 'error',
                   requestId: null,
-                  error: quotaFailed ? QUOTA_EXHAUSTED_MESSAGE : reason || '请求失败'
+                  error: failureMessage
                 }
               }
             }));
           }
         } else if (!aborted) {
-          message.error(quotaFailed ? QUOTA_EXHAUSTED_MESSAGE : reason || '请求失败');
+          message.error(failureMessage);
         }
         // 改写失败已恢复原历史并给出提示，不再把额度提示写进新气泡。
         if (!isRewrite && quotaFailed) {
@@ -642,13 +645,13 @@ export const useChatStore = create<ChatState>()((set, get) => {
             for (let i = next.length - 1; i >= 0; i -= 1) {
               const msg = next[i];
               if (msg.role === 'assistant' && msg.requestId === requestId) {
-                next[i] = { ...msg, content: appendQuotaNotice(msg.content || '') };
+                next[i] = { ...msg, content: appendQuotaNotice(msg.content || '', failureMessage) };
                 found = true;
                 break;
               }
             }
             if (!found) {
-              next.push({ role: 'assistant', content: QUOTA_EXHAUSTED_MESSAGE, localId: assistantLocalId, requestId });
+              next.push({ role: 'assistant', content: failureMessage, localId: assistantLocalId, requestId });
             }
             return {
               ...state,
@@ -675,7 +678,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
             nextStreamBySession[createdSessionId] = {
               status: 'error',
               requestId: null,
-              error: quotaFailed ? QUOTA_EXHAUSTED_MESSAGE : reason || '请求失败'
+              error: failureMessage
             };
             return {
               messagesBySession: nextMessagesBySession,
@@ -693,7 +696,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
               [sessionKey]: {
                 status: aborted ? 'stopped' : 'error',
                 requestId: null,
-                error: aborted ? null : quotaFailed ? QUOTA_EXHAUSTED_MESSAGE : reason || '请求失败'
+                error: aborted ? null : failureMessage
               }
             }
           }));

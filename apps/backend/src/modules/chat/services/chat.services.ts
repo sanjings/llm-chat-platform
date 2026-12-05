@@ -5,12 +5,14 @@ import { SessionService } from 'src/modules/session/services/session.service';
 import { PrismaService } from 'src/infrastructure/database/prisma.service';
 import { lowerCaseToRole, roleToLowerCase } from 'src/utils/role.utils';
 import type { ResponseFormatWire } from '../dtos/chat.dto';
+import { decryptSecret } from 'src/common/crypto/secret-box';
 import {
   attachUpstreamHttpBody,
   isQuotaExhausted,
-  QUOTA_EXHAUSTED_MESSAGE,
+  quotaExhaustedMessage,
   withSessionId
 } from '../utils/quota-exhausted';
+import { withKeySource, type ApiKeySource } from '../utils/user-provider-key';
 import {
   ChatRewriteError,
   parseChatRewrite,
@@ -272,16 +274,57 @@ export class ChatService {
     return '';
   }
 
-  private resolveApiKeyFor(provider: LlmProviderName): string {
-    const key = this.apiKeyFor(provider);
-    if (!key) throw new BadRequestException(missingKeyReason(provider));
-    return key;
+  private async userApiKeyFor(userId: string, provider: LlmProviderName): Promise<string> {
+    const row = await this.prisma.userProviderKey.findUnique({
+      where: { userId_provider: { userId, provider } },
+      select: { secret: true }
+    });
+    if (!row?.secret) return '';
+    try {
+      return decryptSecret(row.secret).trim();
+    } catch {
+      // 已配置但无法解密：按用户 Key 无效处理，不要悄悄回退到平台密钥。
+      throw withKeySource(Object.assign(new Error('invalid api key'), { status: 401 }), 'user');
+    }
   }
 
-  /** 给新会话选择器用：只暴露当前部署的可选模型，并写明缺哪家密钥 */
+  /**
+   * 优先使用当前用户为该服务商配置的 Key；未配置时再走平台密钥。
+   * 两边都没有时拒绝，避免先写入会话。
+   */
+  private async resolveApiKeyFor(
+    provider: LlmProviderName,
+    userId: string
+  ): Promise<{ key: string; source: ApiKeySource }> {
+    const userKey = await this.userApiKeyFor(userId, provider);
+    if (userKey) return { key: userKey, source: 'user' };
+    const key = this.apiKeyFor(provider);
+    if (!key) throw new BadRequestException(missingKeyReason(provider));
+    return { key, source: 'platform' };
+  }
+
+  /** 给新会话选择器用：只暴露当前部署的可选模型，并写明缺哪家密钥。仅看平台密钥。 */
   listSelectableModels(): SelectableChatModel[] {
     return resolveSelectableCatalog().map((item) => {
       const available = Boolean(this.apiKeyFor(item.provider));
+      return {
+        id: item.id,
+        provider: item.provider,
+        available,
+        unavailableReason: available ? null : missingKeyReason(item.provider)
+      };
+    });
+  }
+
+  /** 当前用户已配置自己的 Key 时，即使平台未配该服务商，对应模型也可选。 */
+  async listSelectableModelsForUser(userId: string): Promise<SelectableChatModel[]> {
+    const rows = await this.prisma.userProviderKey.findMany({
+      where: { userId },
+      select: { provider: true }
+    });
+    const userProviders = new Set(rows.map((row) => row.provider));
+    return resolveSelectableCatalog().map((item) => {
+      const available = Boolean(this.apiKeyFor(item.provider)) || userProviders.has(item.provider);
       return {
         id: item.id,
         provider: item.provider,
@@ -401,7 +444,7 @@ export class ChatService {
 
     const effectiveModelInput = boundModelId || reqModel || undefined;
     const { provider, model } = this.resolveLlmFromRequest(effectiveModelInput);
-    const key = this.resolveApiKeyFor(provider);
+    const { key, source } = await this.resolveApiKeyFor(provider, userId);
 
     const normalizedMessages = this.normalizeContext(messages, resolveContextBudget(model), responseFormat);
     const userContent = normalizedMessages[normalizedMessages.length - 1].content;
@@ -428,9 +471,9 @@ export class ChatService {
       const rewrite = await this.prepareRewrite(rewriteIntent, userContent);
       try {
         const stream = await this.openProviderStream(provider, model, normalizedMessages, key);
-        return { stream, sessionId: effectiveSessionId, provider, rewrite };
+        return { stream, sessionId: effectiveSessionId, provider, keySource: source, rewrite };
       } catch (error) {
-        const enriched = await attachUpstreamHttpBody(error);
+        const enriched = withKeySource(await attachUpstreamHttpBody(error), source);
         // 生成失败时不改已有历史，也不写入额度提示，避免刷新后看起来像改写已成功。
         throw withSessionId(enriched, effectiveSessionId);
       }
@@ -442,11 +485,11 @@ export class ChatService {
     const realSessionId = msg.sessionId;
     try {
       const stream = await this.openProviderStream(provider, model, normalizedMessages, key);
-      return { stream, sessionId: realSessionId, provider };
+      return { stream, sessionId: realSessionId, provider, keySource: source };
     } catch (error) {
-      const enriched = await attachUpstreamHttpBody(error);
+      const enriched = withKeySource(await attachUpstreamHttpBody(error), source);
       if (isQuotaExhausted(enriched)) {
-        await this.saveAssistantMsg(userId, realSessionId, QUOTA_EXHAUSTED_MESSAGE);
+        await this.saveAssistantMsg(userId, realSessionId, quotaExhaustedMessage(source));
       }
       throw withSessionId(enriched, realSessionId);
     }

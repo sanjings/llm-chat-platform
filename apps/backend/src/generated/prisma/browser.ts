@@ -28,6 +28,11 @@ export type Session = Prisma.SessionModel
  */
 export type User = Prisma.UserModel
 /**
+ * Model UserProviderKey
+ * * 用户为自己配置的模型服务商 API Key。密文仅存服务端，接口不得回显明文。
+ */
+export type UserProviderKey = Prisma.UserProviderKeyModel
+/**
  * Model Message
  * 
  */

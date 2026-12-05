@@ -5,7 +5,8 @@ import {
   attachUpstreamHttpBody,
   isQuotaExhausted,
   QUOTA_EXHAUSTED_CODE,
-  QUOTA_EXHAUSTED_MESSAGE
+  QUOTA_EXHAUSTED_MESSAGE,
+  quotaExhaustedMessage
 } from './quota-exhausted';
 
 describe('quota exhausted detection', () => {
@@ -56,5 +57,39 @@ describe('quota exhausted detection', () => {
     expect(appendQuotaNotice(`已经生成的正文\n\n${QUOTA_EXHAUSTED_MESSAGE}`)).toBe(
       `已经生成的正文\n\n${QUOTA_EXHAUSTED_MESSAGE}`
     );
+  });
+});
+
+describe('key source and invalid api key classification', () => {
+  it('keeps the locked quota sentence and distinguishes user vs platform when known', () => {
+    expect(quotaExhaustedMessage()).toBe(QUOTA_EXHAUSTED_MESSAGE);
+    expect(quotaExhaustedMessage('user')).toContain(QUOTA_EXHAUSTED_MESSAGE);
+    expect(quotaExhaustedMessage('user')).toContain('你配置的 API Key');
+    expect(quotaExhaustedMessage('platform')).toContain(QUOTA_EXHAUSTED_MESSAGE);
+    expect(quotaExhaustedMessage('platform')).toContain('平台密钥');
+    expect(quotaExhaustedMessage('user')).not.toMatch(/无效|被拒绝/);
+    expect(classifyStreamError({ message: 'Insufficient Balance' }, { keySource: 'user' })).toEqual({
+      code: QUOTA_EXHAUSTED_CODE,
+      message: quotaExhaustedMessage('user')
+    });
+  });
+
+  it('classifies invalid keys separately from quota and generic 403', () => {
+    expect(classifyStreamError({ message: 'Invalid API key', status: 401 }, { keySource: 'user' })).toEqual({
+      code: 'invalid_api_key',
+      message: '你配置的 API Key 无效或已被拒绝，请在设置中更新后再试。'
+    });
+    expect(
+      classifyStreamError({ message: 'Unauthorized', response: { status: 401 } }, { keySource: 'platform' })
+    ).toEqual({
+      code: 'invalid_api_key',
+      message: '平台密钥无效或已被拒绝，暂时无法完成本次回复。'
+    });
+    expect(
+      classifyStreamError({ message: 'Request failed with status code 403', response: { status: 403 } }).code
+    ).not.toBe('invalid_api_key');
+    expect(
+      classifyStreamError({ message: 'Request failed with status code 403', response: { status: 403 } }).code
+    ).not.toBe(QUOTA_EXHAUSTED_CODE);
   });
 });

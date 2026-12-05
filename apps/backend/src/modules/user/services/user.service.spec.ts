@@ -1,4 +1,5 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { decryptSecret } from 'src/common/crypto/secret-box';
 import { UserService } from './user.service';
 
 const models = [
@@ -19,18 +20,18 @@ const models = [
 describe('UserService default model', () => {
   let findUnique: jest.Mock;
   let update: jest.Mock;
-  let listSelectableModels: jest.Mock;
+  let listSelectableModelsForUser: jest.Mock;
   let defaultModelId: jest.Mock;
   let service: UserService;
 
   beforeEach(() => {
     findUnique = jest.fn();
     update = jest.fn();
-    listSelectableModels = jest.fn().mockReturnValue(models);
+    listSelectableModelsForUser = jest.fn().mockResolvedValue(models);
     defaultModelId = jest.fn().mockReturnValue('qwen3.7-plus');
     service = new UserService(
       { user: { findUnique, update } } as never,
-      { listSelectableModels, defaultModelId } as never
+      { listSelectableModelsForUser, defaultModelId } as never
     );
   });
 
@@ -158,5 +159,79 @@ describe('UserService profile', () => {
     findUnique.mockResolvedValue(null);
     await expect(service.updateProfile('missing', '小明')).rejects.toBeInstanceOf(NotFoundException);
     expect(update).not.toHaveBeenCalled();
+  });
+});
+
+describe('UserService provider keys', () => {
+  let findUnique: jest.Mock;
+  let findMany: jest.Mock;
+  let upsert: jest.Mock;
+  let deleteMany: jest.Mock;
+  let listSelectableModels: jest.Mock;
+  let listSelectableModelsForUser: jest.Mock;
+  let service: UserService;
+  const catalog = [
+    { id: 'qwen3.8-flash', provider: 'dashscope' as const, available: true, unavailableReason: null },
+    {
+      id: 'deepseek-flash',
+      provider: 'openai_compatible' as const,
+      available: false,
+      unavailableReason: '未配置 DeepSeek API Key，DeepSeek 模型不可选'
+    }
+  ];
+
+  beforeEach(() => {
+    findUnique = jest.fn().mockResolvedValue({ id: 'user-1' });
+    findMany = jest.fn().mockResolvedValue([]);
+    upsert = jest.fn().mockResolvedValue({});
+    deleteMany = jest.fn().mockResolvedValue({ count: 1 });
+    listSelectableModels = jest.fn().mockReturnValue(catalog);
+    listSelectableModelsForUser = jest.fn().mockResolvedValue(catalog);
+    process.env.JWT_SECRET = 'test-jwt-secret';
+    delete process.env.USER_API_KEY_SECRET;
+    service = new UserService(
+      {
+        user: { findUnique },
+        userProviderKey: { findMany, upsert, deleteMany }
+      } as never,
+      { listSelectableModels, listSelectableModelsForUser, defaultModelId: jest.fn() } as never
+    );
+  });
+
+  it('lists only configuration status and never echoes a saved key', async () => {
+    findMany.mockResolvedValue([{ provider: 'dashscope', secret: 'enc:v1:should-not-leak' }]);
+    const result = await service.listProviderKeys('user-1');
+    expect(result).toEqual({
+      providers: [
+        { provider: 'dashscope', name: '通义千问', configured: true },
+        { provider: 'openai_compatible', name: 'DeepSeek', configured: false }
+      ]
+    });
+    expect(JSON.stringify(result)).not.toContain('enc:v1');
+    expect(JSON.stringify(result)).not.toMatch(/sk-|api[_-]?key/i);
+  });
+
+  it('encrypts the key on save and returns only status', async () => {
+    findMany.mockResolvedValue([{ provider: 'dashscope' }]);
+    const result = await service.upsertProviderKey('user-1', 'dashscope', '  sk-user-secret  ');
+    expect(upsert).toHaveBeenCalledTimes(1);
+    const payload = upsert.mock.calls[0][0];
+    expect(payload.create.secret).not.toBe('sk-user-secret');
+    expect(payload.update.secret).not.toBe('sk-user-secret');
+    expect(payload.create.secret).toMatch(/^enc:v1:/);
+    expect(decryptSecret(payload.create.secret)).toBe('sk-user-secret');
+    expect(JSON.stringify(result)).not.toContain('sk-user-secret');
+  });
+
+  it('clears a key so the provider is no longer configured', async () => {
+    findMany.mockResolvedValue([]);
+    const result = await service.clearProviderKey('user-1', 'dashscope');
+    expect(deleteMany).toHaveBeenCalledWith({ where: { userId: 'user-1', provider: 'dashscope' } });
+    expect(result.providers.find((item) => item.provider === 'dashscope')?.configured).toBe(false);
+  });
+
+  it('rejects an unknown provider', async () => {
+    await expect(service.upsertProviderKey('user-1', 'unknown', 'sk-test')).rejects.toBeInstanceOf(BadRequestException);
+    expect(upsert).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,6 @@
-import { isQuotaExhausted, QUOTA_EXHAUSTED_CODE, QUOTA_EXHAUSTED_MESSAGE } from './quota-exhausted';
+import { isQuotaExhausted, QUOTA_EXHAUSTED_CODE, quotaExhaustedMessage } from './quota-exhausted';
+import { INVALID_API_KEY_CODE, invalidApiKeyMessage, keySourceOf, type ApiKeySource } from './user-provider-key';
+import { isInvalidApiKey } from './invalid-api-key';
 
 /** 与前端 utils/stream.ts 保持同一套流式错误事件协议。 */
 export type ChatStreamErrorCode =
@@ -6,7 +8,8 @@ export type ChatStreamErrorCode =
   | 'timeout'
   | 'connection_closed'
   | 'save_failed'
-  | 'quota_exhausted';
+  | 'quota_exhausted'
+  | 'invalid_api_key';
 
 export type ChatStreamErrorPayload = {
   type: 'chat-error';
@@ -42,10 +45,15 @@ const errorTextOf = (error: unknown): string => {
 
 /** 把上游/网络异常归成前端可直接展示的几类提示。 */
 export const classifyStreamError = (
-  error: unknown
+  error: unknown,
+  options?: { keySource?: ApiKeySource }
 ): { code: Exclude<ChatStreamErrorCode, 'save_failed'>; message: string } => {
+  const keySource = options?.keySource ?? keySourceOf(error);
   if (isQuotaExhausted(error)) {
-    return { code: QUOTA_EXHAUSTED_CODE, message: QUOTA_EXHAUSTED_MESSAGE };
+    return { code: QUOTA_EXHAUSTED_CODE, message: quotaExhaustedMessage(keySource) };
+  }
+  if (isInvalidApiKey(error)) {
+    return { code: INVALID_API_KEY_CODE, message: invalidApiKeyMessage(keySource) };
   }
   const code = errorCodeOf(error).toUpperCase();
   const text = errorTextOf(error);

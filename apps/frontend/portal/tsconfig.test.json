@@ -18,6 +18,7 @@
     "src/utils/nickname.ts",
     "src/utils/password.ts",
     "src/utils/quotaExhausted.ts",
+    "src/utils/invalidApiKey.ts",
     "src/utils/messageRewrite.ts"
   ]
 }

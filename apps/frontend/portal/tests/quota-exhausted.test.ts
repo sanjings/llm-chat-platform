@@ -29,7 +29,7 @@ test('前后端会把额度用尽映射为明确提示，并写入对话、刷�
   const itemSource = readSource('views/chat/components/Window/Message/Item.tsx');
 
   assert.match(streamSource, /quota_exhausted/);
-  assert.match(streamSource, /QUOTA_EXHAUSTED_MESSAGE/);
+  assert.match(streamSource, /quotaExhaustedMessage|QUOTA_EXHAUSTED_MESSAGE/);
   assert.match(requestSource, /ChatRequestError/);
   assert.match(requestSource, /QUOTA_EXHAUSTED_CODE/);
   assert.match(requestSource, /await readStream\([\s\S]*?throw new ChatRequestError[\s\S]*?sessionId: nextSessionId/m);
@@ -44,4 +44,15 @@ test('前后端会把额度用尽映射为明确提示，并写入对话、刷�
   assert.equal(QUOTA_EXHAUSTED_CODE, 'quota_exhausted');
   assert.match(QUOTA_EXHAUSTED_MESSAGE, /额度已用完/);
   assert.doesNotMatch(QUOTA_EXHAUSTED_MESSAGE, /API Key|api key|api_key/i);
+});
+
+test('额度提示与 Key 无效提示分开，并能区分用户 Key 与平台密钥', () => {
+  const streamSource = readSource('utils/stream.ts');
+  const requestSource = readSource('services/api/chat.ts');
+  const storeSource = readSource('store/chat.ts');
+  assert.match(streamSource, /invalid_api_key/);
+  assert.match(requestSource, /key-source/);
+  assert.match(storeSource, /resolveChatFailureMessage/);
+  assert.match(storeSource, /INVALID_API_KEY_CODE/);
+  assert.doesNotMatch(QUOTA_EXHAUSTED_MESSAGE, /无效|被拒绝/);
 });

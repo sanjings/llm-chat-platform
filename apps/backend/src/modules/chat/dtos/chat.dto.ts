@@ -83,7 +83,7 @@ export class ChatModelOptionDto {
   @ApiProperty({ enum: ['dashscope', 'openai_compatible'] })
   provider: 'dashscope' | 'openai_compatible';
 
-  @ApiProperty({ description: '对应厂商 API Key 已配置时为 true' })
+  @ApiProperty({ description: '平台或当前用户已配置对应服务商密钥时为 true' })
   available: boolean;
 
   @ApiPropertyOptional({ nullable: true, example: '未配置 DeepSeek API Key，DeepSeek 模型不可选' })

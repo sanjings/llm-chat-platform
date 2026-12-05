@@ -5,6 +5,13 @@ export const QUOTA_EXHAUSTED_CODE = 'quota_exhausted' as const;
 
 export const QUOTA_EXHAUSTED_MESSAGE = '当前模型额度已用完，无法完成本次回复。请稍后再试。';
 
+/** 在锁定原句上区分用户 Key 与平台密钥，不和「Key 无效」混成一句。 */
+export const quotaExhaustedMessage = (source?: 'user' | 'platform'): string => {
+  if (source === 'user') return `${QUOTA_EXHAUSTED_MESSAGE}这次请求使用的是你配置的 API Key。`;
+  if (source === 'platform') return `${QUOTA_EXHAUSTED_MESSAGE}这次请求使用的是平台密钥。`;
+  return QUOTA_EXHAUSTED_MESSAGE;
+};
+
 const QUOTA_HINT =
   /free\s*quota|quota[-_ ]?(exhausted|exceeded|exceed)|exceeded?\s+quota|insufficient[_\s-]?balance|insufficient[_\s-]?quota|arrearage|allocation[-_ ]?quota|cc_quota|余额不足|额度(已)?(用尽|用完|不足)|配额(已)?(用尽|用完)/i;
 
@@ -44,11 +51,12 @@ const readableText = (error: unknown): string => {
 /** 只在上游明确表达额度/余额用尽时为真，不把普通 403 或密钥错误当成额度问题。 */
 export const isQuotaExhausted = (error: unknown): boolean => QUOTA_HINT.test(readableText(error));
 
-export const appendQuotaNotice = (content: string): string => {
+export const appendQuotaNotice = (content: string, notice: string = QUOTA_EXHAUSTED_MESSAGE): string => {
+  const tip = notice.includes(QUOTA_EXHAUSTED_MESSAGE) ? notice : QUOTA_EXHAUSTED_MESSAGE;
   const body = content.trim();
-  if (!body) return QUOTA_EXHAUSTED_MESSAGE;
+  if (!body) return tip;
   if (body.includes(QUOTA_EXHAUSTED_MESSAGE)) return body;
-  return `${body}\n\n${QUOTA_EXHAUSTED_MESSAGE}`;
+  return `${body}\n\n${tip}`;
 };
 
 const isReadableStream = (value: unknown): value is NodeJS.ReadableStream =>

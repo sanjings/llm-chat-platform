@@ -38,12 +38,12 @@ export class ChatController {
   constructor(private readonly chatService: ChatService) {}
 
   @Get('models')
-  @ApiOperation({ summary: '当前部署的可选模型、默认模型，以及密钥是否已配置' })
+  @ApiOperation({ summary: '当前部署的可选模型、默认模型，以及平台或当前用户是否已配置对应服务商密钥' })
   @ApiOkResponse({ type: ChatModelListDto })
   @ApiProduces('application/json')
-  listModels() {
+  async listModels(@CurrentUser() user: JwtPayload) {
     return {
-      models: this.chatService.listSelectableModels(),
+      models: await this.chatService.listSelectableModelsForUser(user.sub),
       defaultModelId: this.chatService.defaultModelId()
     };
   }
@@ -74,6 +74,10 @@ export class ChatController {
       this.logger.error('发起 AI 流式请求失败', error as Error);
       const sessionId = sessionIdOf(error);
       if (sessionId) res.setHeader('session-id', sessionId);
+      const rejectedSource = (error as { keySource?: string }).keySource;
+      if (rejectedSource === 'user' || rejectedSource === 'platform') {
+        res.setHeader('key-source', rejectedSource);
+      }
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.json(
         new StandardResponse(500, failure.message, {
@@ -84,7 +88,7 @@ export class ChatController {
       return;
     }
 
-    const { stream, sessionId, provider, rewrite } = chatResult;
+    const { stream, sessionId, provider, rewrite, keySource } = chatResult;
     const sseState: AssistantSseState = { lineBuf: '', content: '', reasoning: '', reasoningCursor: '' };
 
     /** end / error / 客户端断开只会落库一次，避免重复助手消息。 */
@@ -144,7 +148,7 @@ export class ChatController {
       }
 
       if (reason === 'error' && !res.headersSent) {
-        const failure = classifyStreamError(error);
+        const failure = classifyStreamError(error, { keySource });
         if (!res.writableEnded) {
           // 之前 setHeader 了 SSE，这里必须改回 JSON，前端才会按错误提示处理。
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -155,7 +159,7 @@ export class ChatController {
 
       const saved = await saveAssistantIfAny(reason === 'end' || reason === 'cancel');
       if (reason === 'error') {
-        const failure = failureOverride ?? classifyStreamError(error);
+        const failure = failureOverride ?? classifyStreamError(error, { keySource });
         writeErrorEvent(failure.code, failure.message);
       }
       if (!saved) writeErrorEvent('save_failed', saveFailureMessage);
@@ -175,6 +179,7 @@ export class ChatController {
     res.on('close', handleClientDisconnect);
 
     res.setHeader('session-id', sessionId);
+    if (keySource) res.setHeader('key-source', keySource);
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -186,9 +191,9 @@ export class ChatController {
       // 上游 HTTP 200 但在 data 里直接报 error（如额度用尽）：不能静默结束，
       // 保存已有正文/思考后，以 error 事件把可读信息写给客户端。
       if (sseState.upstreamError) {
-        const failure = classifyStreamError(sseState.upstreamError);
+        const failure = classifyStreamError(sseState.upstreamError, { keySource });
         if (failure.code === QUOTA_EXHAUSTED_CODE) {
-          sseState.content = appendQuotaNotice(sseState.content);
+          sseState.content = appendQuotaNotice(sseState.content, failure.message);
         }
         void finish('error', undefined, failure);
       }

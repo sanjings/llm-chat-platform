@@ -1,4 +1,5 @@
-import { isQuotaExhausted, QUOTA_EXHAUSTED_CODE, QUOTA_EXHAUSTED_MESSAGE } from '@/utils/quotaExhausted';
+import { isQuotaExhausted, QUOTA_EXHAUSTED_CODE, quotaExhaustedMessage } from '@/utils/quotaExhausted';
+import { INVALID_API_KEY_CODE, invalidApiKeyMessage, isInvalidApiKey, type ApiKeySource } from '@/utils/invalidApiKey';
 
 /**
  * 解析后端转发的 SSE。
@@ -19,7 +20,8 @@ export type ChatStreamErrorCode =
   | 'timeout'
   | 'connection_closed'
   | 'save_failed'
-  | 'quota_exhausted';
+  | 'quota_exhausted'
+  | 'invalid_api_key';
 
 export type ChatStreamErrorEvent = {
   type: 'chat-error';
@@ -32,7 +34,8 @@ const CHAT_STREAM_ERROR_CODES: ChatStreamErrorCode[] = [
   'timeout',
   'connection_closed',
   'save_failed',
-  QUOTA_EXHAUSTED_CODE
+  QUOTA_EXHAUSTED_CODE,
+  INVALID_API_KEY_CODE
 ];
 
 const fallbackErrorMessage = 'AI 服务异常，请稍后重试';
@@ -46,22 +49,18 @@ const upstreamDataErrorMessage = 'AI 服务响应失败，请稍后重试';
  * - {"error": {"message": "...", "type": "...", "code": "..."}}
  * 我们自己的 chat-error 协议帧（type: 'chat-error'）不在此列。
  */
-const asUpstreamDataError = (json: Record<string, unknown>): ChatStreamErrorEvent | null => {
+const asUpstreamDataError = (json: Record<string, unknown>, keySource?: ApiKeySource): ChatStreamErrorEvent | null => {
   if (json.type === 'chat-error') return null;
   if (!('error' in json) || json.error === null || json.error === undefined) return null;
   const error = json.error;
   if (isQuotaExhausted(json) || isQuotaExhausted(error)) {
-    return { type: 'chat-error', code: QUOTA_EXHAUSTED_CODE, message: QUOTA_EXHAUSTED_MESSAGE };
+    return { type: 'chat-error', code: QUOTA_EXHAUSTED_CODE, message: quotaExhaustedMessage(keySource) };
   }
-  let message = upstreamDataErrorMessage;
-  if (typeof error === 'string' && error.trim()) {
-    message = error.trim();
-  } else if (typeof error === 'object') {
-    const record = error as Record<string, unknown>;
-    const text = asText(record.message) || asText(record.msg);
-    if (text && text.trim()) message = text.trim();
+  if (isInvalidApiKey(json) || isInvalidApiKey(error)) {
+    return { type: 'chat-error', code: INVALID_API_KEY_CODE, message: invalidApiKeyMessage(keySource) };
   }
-  return { type: 'chat-error', code: 'upstream_error', message };
+  // 不用上游原文，避免把密钥或调试信息带给前端。
+  return { type: 'chat-error', code: 'upstream_error', message: upstreamDataErrorMessage };
 };
 
 const asChatStreamError = (value: unknown): ChatStreamErrorEvent | null => {
@@ -187,7 +186,8 @@ const appendReasoningPiece = (
 
 export async function readStream(
   reader: ReadableStreamDefaultReader<Uint8Array>,
-  onDelta: (delta: StreamTextDelta) => void
+  onDelta: (delta: StreamTextDelta) => void,
+  options?: { keySource?: ApiKeySource }
 ) {
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
@@ -245,7 +245,7 @@ export async function readStream(
       eventName = '';
 
       // 上游 data.error 帧（如额度用尽）：收进错误列表，流结束后统一抛出，避免静默结束。
-      const upstreamError = asUpstreamDataError(json);
+      const upstreamError = asUpstreamDataError(json, options?.keySource);
       if (upstreamError) {
         streamErrors.push(upstreamError);
         continue;

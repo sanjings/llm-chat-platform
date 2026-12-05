@@ -53,6 +53,7 @@ export const AnyNull = runtime.AnyNull
 export const ModelName = {
   Session: 'Session',
   User: 'User',
+  UserProviderKey: 'UserProviderKey',
   Message: 'Message'
 } as const
 
@@ -97,6 +98,18 @@ export const UserScalarFieldEnum = {
 } as const
 
 export type UserScalarFieldEnum = (typeof UserScalarFieldEnum)[keyof typeof UserScalarFieldEnum]
+
+
+export const UserProviderKeyScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  provider: 'provider',
+  secret: 'secret',
+  createTime: 'createTime',
+  updateTime: 'updateTime'
+} as const
+
+export type UserProviderKeyScalarFieldEnum = (typeof UserProviderKeyScalarFieldEnum)[keyof typeof UserProviderKeyScalarFieldEnum]
 
 
 export const MessageScalarFieldEnum = {
@@ -148,6 +161,16 @@ export const UserOrderByRelevanceFieldEnum = {
 } as const
 
 export type UserOrderByRelevanceFieldEnum = (typeof UserOrderByRelevanceFieldEnum)[keyof typeof UserOrderByRelevanceFieldEnum]
+
+
+export const UserProviderKeyOrderByRelevanceFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  provider: 'provider',
+  secret: 'secret'
+} as const
+
+export type UserProviderKeyOrderByRelevanceFieldEnum = (typeof UserProviderKeyOrderByRelevanceFieldEnum)[keyof typeof UserProviderKeyOrderByRelevanceFieldEnum]
 
 
 export const MessageOrderByRelevanceFieldEnum = {
