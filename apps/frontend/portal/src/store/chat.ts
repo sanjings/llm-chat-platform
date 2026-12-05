@@ -1,12 +1,22 @@
 import { message } from 'antd';
 import { create } from 'zustand';
-import { CANCEL_STREAM_GRACE_MS, requestCancelChatStream, requestChat } from '@/services/api/chat';
+import { CANCEL_STREAM_GRACE_MS, ChatRequestError, requestCancelChatStream, requestChat } from '@/services/api/chat';
+import { ChatStreamError } from '@/utils/stream';
+import { appendQuotaNotice, isQuotaExhausted, QUOTA_EXHAUSTED_CODE } from '@/utils/quotaExhausted';
+import { isInvalidApiKey, INVALID_API_KEY_CODE, resolveChatFailureMessage } from '@/utils/invalidApiKey';
 import {
   requestSessionMessagesSessionId,
   type RequestSessionMessagesSessionIdResponse
 } from '@/services/swagger/session';
 import { ApiResponseCode } from '@/services/request';
 import { ResponseFormatType } from '@/constants/chat';
+import {
+  applyEditUserMessage,
+  applyRegenerateAssistant,
+  assignPersistedMessageIds,
+  hasRewritePartialContent,
+  resolveRewriteMessagesAfterStreamEnd
+} from '@/utils/messageRewrite';
 
 export type Message = PartialKey<
   GetArrayItem<RequestSessionMessagesSessionIdResponse['list']>,
@@ -31,6 +41,8 @@ type SessionStreamState = {
 type SendMessageOptions = {
   onSessionCreated?: (sessionId: string) => void;
   onSessionUpdated?: () => void;
+  editUserMessageId?: number;
+  regenerateAssistantMessageId?: number;
 };
 
 type ChatState = {
@@ -59,6 +71,14 @@ const buffers = new Map<string, PendingDelta>();
 const emptyPending = (): PendingDelta => ({ content: '', reasoning: '' });
 /** 进行中流的后端会话 ID（响应头一到就登记），供停止时的协作取消使用；key 为 sessionKey。 */
 const streamBackendSessionIds = new Map<string, string>();
+
+/** 进行中的改写：保留点击停止前的快照，并记录点击那一刻是否已有可见的部分内容。 */
+type RewriteStreamState = {
+  snapshot: Message[];
+  requestId: string;
+  hadPartialAtStop?: boolean;
+};
+const rewriteStreams = new Map<string, RewriteStreamState>();
 
 /** 与后端 utils/chat-stream-events.ts 的 saveFailureMessage 保持同一句。 */
 const SAVE_FAILURE_MESSAGE = '回复已生成，但未能保存到历史记录，请先复制需要的内容。';
@@ -293,37 +313,66 @@ export const useChatStore = create<ChatState>()((set, get) => {
     },
 
     sendMessage: async (sessionId, text, modelId, responseFormat = ResponseFormatType.MARKDOWN, options) => {
+      const editUserMessageId = options?.editUserMessageId;
+      const regenerateAssistantMessageId = options?.regenerateAssistantMessageId;
+      const isRewrite = editUserMessageId != null || regenerateAssistantMessageId != null;
       const content = text.trim();
-      if (!content) return;
+      if (isRewrite) {
+        if (!sessionId) return;
+        if (editUserMessageId != null && !content) return;
+      } else if (!content) {
+        return;
+      }
 
       const sessionKey = getSessionKey(sessionId);
       const requestId = createLocalId();
       const userLocalId = createLocalId();
       const assistantLocalId = createLocalId();
       const controller = new AbortController();
+      const snapshot = [...(get().messagesBySession[sessionKey] || [])];
+      const assistantPlaceholder = { localId: assistantLocalId, requestId };
+      let nextMessages: Message[] | null = null;
+      if (editUserMessageId != null) {
+        nextMessages = applyEditUserMessage(snapshot, editUserMessageId, content, assistantPlaceholder);
+      } else if (regenerateAssistantMessageId != null) {
+        nextMessages = applyRegenerateAssistant(snapshot, regenerateAssistantMessageId, assistantPlaceholder);
+      } else {
+        nextMessages = [
+          ...snapshot,
+          { role: 'user', content, localId: userLocalId },
+          { role: 'assistant', content: '', localId: assistantLocalId, requestId }
+        ];
+      }
+      if (!nextMessages) return;
 
       controllers.get(sessionKey)?.abort();
       controllers.set(sessionKey, controller);
       streamBackendSessionIds.delete(sessionKey);
       buffers.set(sessionKey, emptyPending());
+      const previousRewrite = rewriteStreams.get(sessionKey);
+      if (!previousRewrite || previousRewrite.requestId !== requestId) {
+        rewriteStreams.delete(sessionKey);
+      }
+      if (isRewrite) {
+        rewriteStreams.set(sessionKey, { snapshot, requestId });
+      }
 
-      set((state) => {
-        const prev = state.messagesBySession[sessionKey] || [];
-        const userMsg: Message = { role: 'user', content, localId: userLocalId };
-        const assistantMsg: Message = { role: 'assistant', content: '', localId: assistantLocalId, requestId };
-        return {
-          messagesBySession: {
-            ...state.messagesBySession,
-            [sessionKey]: [...prev, userMsg, assistantMsg]
-          },
-          streamBySession: {
-            ...state.streamBySession,
-            [sessionKey]: { status: 'streaming', requestId, error: null }
-          }
-        };
-      });
+      set((state) => ({
+        messagesBySession: {
+          ...state.messagesBySession,
+          [sessionKey]: nextMessages
+        },
+        streamBySession: {
+          ...state.streamBySession,
+          [sessionKey]: { status: 'streaming', requestId, error: null }
+        }
+      }));
 
       const flushDelta = () => {
+        if (rewriteStreams.get(sessionKey)?.hadPartialAtStop === false) {
+          buffers.set(sessionKey, emptyPending());
+          return;
+        }
         const pending = buffers.get(sessionKey) || emptyPending();
         if (!pending.content && !pending.reasoning) return;
         buffers.set(sessionKey, emptyPending());
@@ -356,6 +405,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
 
       const enqueueDelta = (delta: { content: string; reasoning: string }) => {
         if (!delta.content && !delta.reasoning) return;
+        if (rewriteStreams.get(sessionKey)?.hadPartialAtStop === false) return;
         const stream = ensureStreamState(get().streamBySession[sessionKey]);
         if (stream.requestId !== requestId) return;
         const pending = buffers.get(sessionKey) || emptyPending();
@@ -395,6 +445,25 @@ export const useChatStore = create<ChatState>()((set, get) => {
         });
       };
 
+      const syncPersistedIds = async (targetSessionId: string) => {
+        try {
+          const res = await requestSessionMessagesSessionId({ sessionId: targetSessionId });
+          if (res.code !== ApiResponseCode.SUCCESS) return;
+          const server = (res.data.list || []).map((msg) => ({
+            ...msg,
+            localId: String(msg.id || createLocalId())
+          }));
+          set((state) => ({
+            messagesBySession: {
+              ...state.messagesBySession,
+              [targetSessionId]: assignPersistedMessageIds(state.messagesBySession[targetSessionId] || [], server)
+            }
+          }));
+        } catch {
+          // 补 id 失败不影响当前气泡，刷新后仍可对齐。
+        }
+      };
+
       try {
         const baseMessages = get().messagesBySession[sessionKey] || [];
         const normalizedPayload = buildRequestMessages(baseMessages);
@@ -402,6 +471,8 @@ export const useChatStore = create<ChatState>()((set, get) => {
           modelId,
           responseFormat,
           signal: controller.signal,
+          editUserMessageId,
+          regenerateAssistantMessageId,
           // 响应头一到就登记后端会话 ID：停止按钮要用它发起协作取消（草稿会话此刻还没有 sessionId）。
           onSessionId: (createdId) => streamBackendSessionIds.set(sessionKey, createdId)
         });
@@ -410,7 +481,45 @@ export const useChatStore = create<ChatState>()((set, get) => {
           cancelAnimationFrame(rafIds.get(sessionKey)!);
           rafIds.delete(sessionKey);
         }
+        const rewrite = rewriteStreams.get(sessionKey);
+        // 点击停止时没有可见部分内容：丢掉晚到增量，保持已恢复的原历史。
+        if (isRewrite && rewrite?.hadPartialAtStop === false) {
+          set((state) => ({
+            messagesBySession: {
+              ...state.messagesBySession,
+              [sessionKey]: snapshot
+            },
+            streamBySession: {
+              ...state.streamBySession,
+              [sessionKey]: { status: 'stopped', requestId: null, error: null }
+            }
+          }));
+          return;
+        }
         flushDelta();
+
+        // 官方停止先 cancel 再等 SSE 结束，这里会按成功收尾而不是 AbortError。
+        // 以点击停止那一刻（若已点击）有没有可见部分内容为准，不能用收尾时已经写入的晚到片段判断。
+        if (isRewrite) {
+          const current = get().messagesBySession[sessionKey] || [];
+          const resolved = resolveRewriteMessagesAfterStreamEnd(snapshot, current, requestId, {
+            hadPartialAtStop: rewrite?.hadPartialAtStop
+          });
+          if (resolved === snapshot) {
+            set((state) => ({
+              messagesBySession: {
+                ...state.messagesBySession,
+                [sessionKey]: snapshot
+              },
+              streamBySession: {
+                ...state.streamBySession,
+                [sessionKey]: { status: 'stopped', requestId: null, error: null }
+              }
+            }));
+            return;
+          }
+        }
+
         removeEmptyAssistant();
 
         const createdSessionId = result.sessionId;
@@ -440,51 +549,208 @@ export const useChatStore = create<ChatState>()((set, get) => {
             }
           }));
         }
+        const persistedSessionId = sessionId || createdSessionId;
+        if (persistedSessionId) {
+          await syncPersistedIds(persistedSessionId);
+        }
         options?.onSessionUpdated?.();
       } catch (error) {
         if (rafIds.has(sessionKey)) {
           cancelAnimationFrame(rafIds.get(sessionKey)!);
           rafIds.delete(sessionKey);
         }
+        const rewrite = rewriteStreams.get(sessionKey);
+        if (isRewrite && rewrite?.hadPartialAtStop === false) {
+          set((state) => ({
+            messagesBySession: {
+              ...state.messagesBySession,
+              [sessionKey]: snapshot
+            },
+            streamBySession: {
+              ...state.streamBySession,
+              [sessionKey]: { status: 'stopped', requestId: null, error: null }
+            }
+          }));
+          return;
+        }
         flushDelta();
         const aborted =
           (error instanceof DOMException && error.name === 'AbortError') ||
           (error instanceof Error && error.name === 'AbortError');
-        if (!aborted) {
-          const reason = error instanceof Error ? error.message : '请求失败';
-          message.error(reason || '请求失败');
-        }
-        removeEmptyAssistant();
-        set((state) => ({
-          streamBySession: {
-            ...state.streamBySession,
-            [sessionKey]: {
-              status: aborted ? 'stopped' : 'error',
-              requestId: null,
-              error: aborted ? null : error instanceof Error ? error.message : String(error)
+        const reason = error instanceof Error ? error.message : '请求失败';
+        const quotaFailed =
+          !aborted &&
+          (isQuotaExhausted(error) ||
+            (error instanceof ChatRequestError && error.code === QUOTA_EXHAUSTED_CODE) ||
+            (error instanceof ChatStreamError && error.code === QUOTA_EXHAUSTED_CODE));
+        const invalidKey =
+          !aborted &&
+          !quotaFailed &&
+          (isInvalidApiKey(error) ||
+            (error instanceof ChatRequestError && error.code === INVALID_API_KEY_CODE) ||
+            (error instanceof ChatStreamError && error.code === INVALID_API_KEY_CODE));
+        const failureMessage = resolveChatFailureMessage(reason, { quotaFailed, invalidKey });
+        if (isRewrite) {
+          if (aborted) {
+            const current = get().messagesBySession[sessionKey] || [];
+            const resolved = resolveRewriteMessagesAfterStreamEnd(snapshot, current, requestId, {
+              hadPartialAtStop: rewrite?.hadPartialAtStop
+            });
+            if (resolved === snapshot) {
+              set((state) => ({
+                messagesBySession: {
+                  ...state.messagesBySession,
+                  [sessionKey]: snapshot
+                },
+                streamBySession: {
+                  ...state.streamBySession,
+                  [sessionKey]: { status: 'stopped', requestId: null, error: null }
+                }
+              }));
+            } else {
+              set((state) => ({
+                streamBySession: {
+                  ...state.streamBySession,
+                  [sessionKey]: { status: 'stopped', requestId: null, error: null }
+                }
+              }));
+              if (sessionId) await syncPersistedIds(sessionId);
             }
+          } else {
+            message.error(failureMessage);
+            set((state) => ({
+              messagesBySession: {
+                ...state.messagesBySession,
+                [sessionKey]: snapshot
+              },
+              streamBySession: {
+                ...state.streamBySession,
+                [sessionKey]: {
+                  status: 'error',
+                  requestId: null,
+                  error: failureMessage
+                }
+              }
+            }));
           }
-        }));
+        } else if (!aborted) {
+          message.error(failureMessage);
+        }
+        // 改写失败已恢复原历史并给出提示，不再把额度提示写进新气泡。
+        if (!isRewrite && quotaFailed) {
+          set((state) => {
+            const prev = state.messagesBySession[sessionKey] || [];
+            const next = [...prev];
+            let found = false;
+            for (let i = next.length - 1; i >= 0; i -= 1) {
+              const msg = next[i];
+              if (msg.role === 'assistant' && msg.requestId === requestId) {
+                next[i] = { ...msg, content: appendQuotaNotice(msg.content || '', failureMessage) };
+                found = true;
+                break;
+              }
+            }
+            if (!found) {
+              next.push({ role: 'assistant', content: failureMessage, localId: assistantLocalId, requestId });
+            }
+            return {
+              ...state,
+              messagesBySession: {
+                ...state.messagesBySession,
+                [sessionKey]: next
+              }
+            };
+          });
+        } else {
+          removeEmptyAssistant();
+        }
+        // 流中失败时错误往往是 ChatStreamError，会话 ID 已在响应头到达时登记。
+        const createdSessionId =
+          (error instanceof ChatRequestError ? error.sessionId : undefined) || streamBackendSessionIds.get(sessionKey);
+        if (!aborted && !sessionId && createdSessionId) {
+          set((state) => {
+            const draftMessages = state.messagesBySession[sessionKey] || [];
+            const nextMessagesBySession = { ...state.messagesBySession };
+            const nextStreamBySession = { ...state.streamBySession };
+            delete nextMessagesBySession[sessionKey];
+            delete nextStreamBySession[sessionKey];
+            nextMessagesBySession[createdSessionId] = draftMessages;
+            nextStreamBySession[createdSessionId] = {
+              status: 'error',
+              requestId: null,
+              error: failureMessage
+            };
+            return {
+              messagesBySession: nextMessagesBySession,
+              streamBySession: nextStreamBySession,
+              activeSessionId: createdSessionId
+            };
+          });
+          controllers.delete(sessionKey);
+          options?.onSessionCreated?.(createdSessionId);
+          options?.onSessionUpdated?.();
+        } else {
+          set((state) => ({
+            streamBySession: {
+              ...state.streamBySession,
+              [sessionKey]: {
+                status: aborted ? 'stopped' : 'error',
+                requestId: null,
+                error: aborted ? null : failureMessage
+              }
+            }
+          }));
+        }
       } finally {
         buffers.delete(sessionKey);
         controllers.delete(sessionKey);
         streamBackendSessionIds.delete(sessionKey);
+        const currentRewrite = rewriteStreams.get(sessionKey);
+        if (currentRewrite?.requestId === requestId) {
+          rewriteStreams.delete(sessionKey);
+        }
       }
     },
 
     stopSessionStream: (sessionId) => {
       const sessionKey = getSessionKey(sessionId);
       const requestId = ensureStreamState(get().streamBySession[sessionKey]).requestId;
-      // 先把状态标成 stopped 并保留 requestId：未 flush 的增量仍能写进这条助手气泡。
-      set((state) => {
-        const stream = ensureStreamState(state.streamBySession[sessionKey]);
-        return {
+      const rewrite = rewriteStreams.get(sessionKey);
+      // 改写以点击停止那一刻有没有可见的部分内容为准，不能等 SSE 收尾后再看。
+      if (rewrite && rewrite.hadPartialAtStop == null) {
+        rewrite.hadPartialAtStop = hasRewritePartialContent(
+          get().messagesBySession[sessionKey] || [],
+          rewrite.requestId
+        );
+      }
+      if (rewrite?.hadPartialAtStop === false) {
+        if (rafIds.has(sessionKey)) {
+          cancelAnimationFrame(rafIds.get(sessionKey)!);
+          rafIds.delete(sessionKey);
+        }
+        buffers.set(sessionKey, emptyPending());
+        set((state) => ({
+          messagesBySession: {
+            ...state.messagesBySession,
+            [sessionKey]: rewrite.snapshot
+          },
           streamBySession: {
             ...state.streamBySession,
-            [sessionKey]: { ...stream, status: 'stopped', error: null }
+            [sessionKey]: { status: 'stopped', requestId: null, error: null }
           }
-        };
-      });
+        }));
+      } else {
+        // 先把状态标成 stopped 并保留 requestId：未 flush 的增量仍能写进这条助手气泡。
+        set((state) => {
+          const stream = ensureStreamState(state.streamBySession[sessionKey]);
+          return {
+            streamBySession: {
+              ...state.streamBySession,
+              [sessionKey]: { ...stream, status: 'stopped', error: null }
+            }
+          };
+        });
+      }
       // 草稿会话没有 sessionId，用响应头里登记的后端会话 ID 发起协作取消。
       const backendSessionId = sessionId ?? streamBackendSessionIds.get(sessionKey) ?? null;
       void requestCooperativeStop(sessionKey, requestId, backendSessionId);

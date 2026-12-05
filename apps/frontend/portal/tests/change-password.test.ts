@@ -27,7 +27,7 @@ test('设置页提供改密和退出全部设备，成功改密后保持登录�
   assert.match(source, /密码已修改/);
   assert.match(source, /退出全部设备/);
   assert.match(source, /useUserStore\.getState\(\)\.logout\(\)/);
-  assert.doesNotMatch(source, /头像上传|换绑|API Key|找回密码|第三方登录|二次验证/);
+  assert.doesNotMatch(source, /头像上传|换绑|找回密码|第三方登录|二次验证/);
   assert.doesNotMatch(source, /revokeAllSessions/);
 });
 

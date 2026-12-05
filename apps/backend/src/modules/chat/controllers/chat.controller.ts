@@ -7,6 +7,7 @@ import {
   saveFailureMessage,
   type ChatStreamErrorCode
 } from '../utils/chat-stream-events';
+import { appendQuotaNotice, QUOTA_EXHAUSTED_CODE, sessionIdOf } from '../utils/quota-exhausted';
 import { ChatDto, ChatModelListDto, ChatStreamCancelDto } from '../dtos/chat.dto';
 import { type Response } from 'express';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
@@ -37,12 +38,12 @@ export class ChatController {
   constructor(private readonly chatService: ChatService) {}
 
   @Get('models')
-  @ApiOperation({ summary: '当前部署的可选模型、默认模型，以及密钥是否已配置' })
+  @ApiOperation({ summary: '当前部署的可选模型、默认模型，以及平台或当前用户是否已配置对应服务商密钥' })
   @ApiOkResponse({ type: ChatModelListDto })
   @ApiProduces('application/json')
-  listModels() {
+  async listModels(@CurrentUser() user: JwtPayload) {
     return {
-      models: this.chatService.listSelectableModels(),
+      models: await this.chatService.listSelectableModelsForUser(user.sub),
       defaultModelId: this.chatService.defaultModelId()
     };
   }
@@ -59,19 +60,35 @@ export class ChatController {
         body.messages,
         body.sessionId,
         body.modelId,
-        body.responseFormat
+        body.responseFormat,
+        {
+          sessionId: body.sessionId,
+          editUserMessageId: body.editUserMessageId,
+          regenerateAssistantMessageId: body.regenerateAssistantMessageId
+        }
       );
     } catch (error) {
-      // 参数/权限类异常保持 Nest 原有响应；上游超时、连不上等在这里给出明确 JSON 错误。
+      // 参数/权限类异常保持 Nest 原有响应；上游超时、连不上、额度用尽等在这里给出明确 JSON 错误。
       if (error instanceof HttpException) throw error;
       const failure = classifyStreamError(error);
       this.logger.error('发起 AI 流式请求失败', error as Error);
+      const sessionId = sessionIdOf(error);
+      if (sessionId) res.setHeader('session-id', sessionId);
+      const rejectedSource = (error as { keySource?: string }).keySource;
+      if (rejectedSource === 'user' || rejectedSource === 'platform') {
+        res.setHeader('key-source', rejectedSource);
+      }
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.json(StandardResponse.fail(failure.message));
+      res.json(
+        new StandardResponse(500, failure.message, {
+          code: failure.code,
+          ...(sessionId ? { sessionId } : {})
+        })
+      );
       return;
     }
 
-    const { stream, sessionId, provider } = chatResult;
+    const { stream, sessionId, provider, rewrite, keySource } = chatResult;
     const sseState: AssistantSseState = { lineBuf: '', content: '', reasoning: '', reasoningCursor: '' };
 
     /** end / error / 客户端断开只会落库一次，避免重复助手消息。 */
@@ -91,10 +108,24 @@ export class ChatController {
       res.write(formatChatStreamError(code, message));
     };
 
-    /** 正文或思考有其一就算已生成内容；两者都空才无需保存。 */
-    const saveAssistantIfAny = async (): Promise<boolean> => {
+    /**
+     * 正文或思考有其一就算已生成内容；两者都空才无需保存。
+     * 就地改写只在生成成功（或用户主动停止且已有内容）时提交，失败和断线都保持原历史。
+     */
+    const saveAssistantIfAny = async (commitRewrite = false): Promise<boolean> => {
       flushTrailingLine();
-      if (!sseState.content.trim() && !sseState.reasoning.trim()) return true;
+      const hasContent = Boolean(sseState.content.trim() || sseState.reasoning.trim());
+      if (rewrite) {
+        if (!commitRewrite || !hasContent) return true;
+        try {
+          await this.chatService.commitRewrite(user.sub, rewrite, sseState.content, sseState.reasoning);
+          return true;
+        } catch (error) {
+          this.logger.error(`提交改写历史失败，sessionId=${sessionId}`, error as Error);
+          return false;
+        }
+      }
+      if (!hasContent) return true;
       try {
         await this.chatService.saveAssistantMsg(user.sub, sessionId, sseState.content, sseState.reasoning);
         return true;
@@ -110,25 +141,25 @@ export class ChatController {
       this.activeStreams.delete(sessionId);
 
       if (reason === 'disconnect') {
-        // 浏览器已经断开，写不了提示；尽力把已生成的内容落库即可。
+        // 浏览器已经断开，写不了提示。普通发送尽力落库；就地改写不提交，避免刷新后出现半成功的错误历史。
         clientDisconnected = true;
-        await saveAssistantIfAny();
+        await saveAssistantIfAny(false);
         return;
       }
 
       if (reason === 'error' && !res.headersSent) {
-        const failure = classifyStreamError(error);
+        const failure = classifyStreamError(error, { keySource });
         if (!res.writableEnded) {
           // 之前 setHeader 了 SSE，这里必须改回 JSON，前端才会按错误提示处理。
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.json(StandardResponse.fail(failure.message));
+          res.json(new StandardResponse(500, failure.message, { code: failure.code, sessionId }));
         }
         return;
       }
 
-      const saved = await saveAssistantIfAny();
+      const saved = await saveAssistantIfAny(reason === 'end' || reason === 'cancel');
       if (reason === 'error') {
-        const failure = failureOverride ?? classifyStreamError(error);
+        const failure = failureOverride ?? classifyStreamError(error, { keySource });
         writeErrorEvent(failure.code, failure.message);
       }
       if (!saved) writeErrorEvent('save_failed', saveFailureMessage);
@@ -148,6 +179,7 @@ export class ChatController {
     res.on('close', handleClientDisconnect);
 
     res.setHeader('session-id', sessionId);
+    if (keySource) res.setHeader('key-source', keySource);
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -159,7 +191,11 @@ export class ChatController {
       // 上游 HTTP 200 但在 data 里直接报 error（如额度用尽）：不能静默结束，
       // 保存已有正文/思考后，以 error 事件把可读信息写给客户端。
       if (sseState.upstreamError) {
-        void finish('error', undefined, { code: 'upstream_error', message: sseState.upstreamError });
+        const failure = classifyStreamError(sseState.upstreamError, { keySource });
+        if (failure.code === QUOTA_EXHAUSTED_CODE) {
+          sseState.content = appendQuotaNotice(sseState.content, failure.message);
+        }
+        void finish('error', undefined, failure);
       }
     });
 

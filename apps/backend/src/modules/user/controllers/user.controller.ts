@@ -1,10 +1,11 @@
-import { Body, Controller, Get, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Put, Query } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UserService } from '../services/user.service';
 import { PageQueryDto } from 'src/common/pagination/page-query.dto';
 import { UserInfoQueryDto } from '../dtos/user-query.dto';
 import { PublicUserDto, UserListResponseDto } from '../dtos/user-response.dto';
 import { UpdateUserDefaultModelDto, UserDefaultModelDto } from '../dtos/user-default-model.dto';
+import { ProviderKeyListDto, UpdateProviderKeyDto } from '../dtos/user-provider-key.dto';
 import { CurrentUserProfileDto, UpdateCurrentUserProfileDto } from '../dtos/user-profile.dto';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import type { JwtPayload } from 'src/modules/auth/interfaces/jwt-payload.interface';
@@ -54,5 +55,26 @@ export class UserController {
   @ApiOkResponse({ type: UserDefaultModelDto })
   async updateDefaultModel(@CurrentUser() user: JwtPayload, @Body() body: UpdateUserDefaultModelDto) {
     return this.userService.setDefaultModel(user.sub, body.defaultModelId);
+  }
+
+  @Get('provider-keys')
+  @ApiOperation({ summary: '当前登录用户在各已接入服务商上的 API Key 配置状态，不回显密钥明文' })
+  @ApiOkResponse({ type: ProviderKeyListDto })
+  async listProviderKeys(@CurrentUser() user: JwtPayload) {
+    return this.userService.listProviderKeys(user.sub);
+  }
+
+  @Put('provider-keys')
+  @ApiOperation({ summary: '为当前登录用户保存或更新某个已接入服务商的 API Key；响应只含配置状态' })
+  @ApiOkResponse({ type: ProviderKeyListDto })
+  async upsertProviderKey(@CurrentUser() user: JwtPayload, @Body() body: UpdateProviderKeyDto) {
+    return this.userService.upsertProviderKey(user.sub, body.provider, body.apiKey);
+  }
+
+  @Delete('provider-keys/:provider')
+  @ApiOperation({ summary: '清除当前登录用户在某个服务商上的 API Key，随后该服务商回退到平台密钥' })
+  @ApiOkResponse({ type: ProviderKeyListDto })
+  async clearProviderKey(@CurrentUser() user: JwtPayload, @Param('provider') provider: string) {
+    return this.userService.clearProviderKey(user.sub, provider);
   }
 }

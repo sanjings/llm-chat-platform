@@ -10,10 +10,15 @@
     "tests/**/*.ts",
     "types/**/*.d.ts",
     "src/views/chat/components/Session/sessionListPaging.ts",
+    "src/views/chat/components/Session/sessionSearch.ts",
+    "src/services/api/session.ts",
     "src/views/settings/settingsNavigation.ts",
     "src/utils/theme.ts",
     "src/utils/defaultModel.ts",
     "src/utils/nickname.ts",
-    "src/utils/password.ts"
+    "src/utils/password.ts",
+    "src/utils/quotaExhausted.ts",
+    "src/utils/invalidApiKey.ts",
+    "src/utils/messageRewrite.ts"
   ]
 }

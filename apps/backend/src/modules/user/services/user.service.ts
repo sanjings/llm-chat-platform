@@ -1,5 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ChatService } from 'src/modules/chat/services/chat.services';
+import { encryptSecret } from 'src/common/crypto/secret-box';
+import { isUserLlmProvider, providerDisplayName, type UserLlmProvider } from 'src/modules/chat/utils/user-provider-key';
 import { resolveEffectiveModelId } from '../utils/default-model';
 import { RegisterDto } from 'src/modules/auth/dtos/auth.dto';
 import { PrismaService } from 'src/infrastructure/database/prisma.service';
@@ -76,7 +78,7 @@ export class UserService {
     });
     if (!user) throw new NotFoundException('用户不存在');
 
-    const models = this.chatService.listSelectableModels();
+    const models = await this.chatService.listSelectableModelsForUser(userId);
     return {
       defaultModelId: user.defaultModelId,
       effectiveModelId: resolveEffectiveModelId(user.defaultModelId, models, this.chatService.defaultModelId())
@@ -87,7 +89,7 @@ export class UserService {
     const modelId = defaultModelId.trim();
     if (!modelId) throw new BadRequestException('默认模型不能为空');
 
-    const models = this.chatService.listSelectableModels();
+    const models = await this.chatService.listSelectableModelsForUser(userId);
     const target = models.find((item) => item.id === modelId);
     if (!target) {
       throw new BadRequestException('该模型不在当前部署的可选列表中，不能设为默认');
@@ -160,5 +162,59 @@ export class UserService {
       where: { id: userId },
       data: { password: passwordHash }
     });
+  }
+
+  /** 只返回已接入服务商的配置状态，绝不回显密钥明文。 */
+  async listProviderKeys(userId: string) {
+    await this.assertUserExists(userId);
+    const catalog = this.chatService.listSelectableModels();
+    const seen = new Set<UserLlmProvider>();
+    const providers: UserLlmProvider[] = [];
+    for (const item of catalog) {
+      if (!isUserLlmProvider(item.provider) || seen.has(item.provider)) continue;
+      seen.add(item.provider);
+      providers.push(item.provider);
+    }
+    const rows = await this.prisma.userProviderKey.findMany({
+      where: { userId },
+      select: { provider: true }
+    });
+    const configured = new Set(rows.map((row) => row.provider));
+    return {
+      providers: providers.map((provider) => ({
+        provider,
+        name: providerDisplayName(provider),
+        configured: configured.has(provider)
+      }))
+    };
+  }
+
+  async upsertProviderKey(userId: string, provider: string, apiKey: string) {
+    if (!isUserLlmProvider(provider)) throw new BadRequestException('不支持的模型服务商');
+    const secret = apiKey.trim();
+    if (!secret) throw new BadRequestException('API Key 不能为空');
+    if (secret.length > 512) throw new BadRequestException('API Key 过长');
+    await this.assertUserExists(userId);
+    await this.prisma.userProviderKey.upsert({
+      where: { userId_provider: { userId, provider } },
+      create: { userId, provider, secret: encryptSecret(secret) },
+      update: { secret: encryptSecret(secret) }
+    });
+    return this.listProviderKeys(userId);
+  }
+
+  async clearProviderKey(userId: string, provider: string) {
+    if (!isUserLlmProvider(provider)) throw new BadRequestException('不支持的模型服务商');
+    await this.assertUserExists(userId);
+    await this.prisma.userProviderKey.deleteMany({ where: { userId, provider } });
+    return this.listProviderKeys(userId);
+  }
+
+  private async assertUserExists(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true }
+    });
+    if (!user) throw new NotFoundException('用户不存在');
   }
 }

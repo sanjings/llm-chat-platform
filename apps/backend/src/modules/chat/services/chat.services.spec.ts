@@ -1,4 +1,6 @@
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
+import { encryptSecret } from 'src/common/crypto/secret-box';
+import { quotaExhaustedMessage, QUOTA_EXHAUSTED_MESSAGE } from '../utils/quota-exhausted';
 import { ChatController } from '../controllers/chat.controller';
 import {
   ChatService,
@@ -48,11 +50,17 @@ describe('chat model routing', () => {
     restoreEnv(saved);
   });
 
-  const service = () => new ChatService({} as never, {} as never, {} as never);
+  const emptyProviderKeys = {
+    userProviderKey: {
+      findMany: jest.fn().mockResolvedValue([]),
+      findUnique: jest.fn().mockResolvedValue(null)
+    }
+  };
+  const service = () => new ChatService({} as never, emptyProviderKeys as never, {} as never);
 
-  it('lists the built-in catalog and default model when no override is set', () => {
+  it('lists the built-in catalog and default model when no override is set', async () => {
     clearLlmEnv();
-    const body = new ChatController(service()).listModels();
+    const body = await new ChatController(service()).listModels({ sub: 'user-1' } as never);
     expect(body.defaultModelId).toBe('qwen3.7-plus');
     expect(body.models.map((item) => item.id)).toEqual(OFFICIAL_MODEL_IDS);
     expect(body.models.map((item) => item.provider)).toEqual([
@@ -224,11 +232,11 @@ describe('chat model routing', () => {
     expect(resolveModelMaxTokens('qwen3.8-max')).toBe(16384);
   });
 
-  it('keeps the built-in default when the list is overridden but LLM_MODEL is unset', () => {
+  it('keeps the built-in default when the list is overridden but LLM_MODEL is unset', async () => {
     clearLlmEnv();
     process.env.LLM_PROVIDER = 'deepseek';
     process.env.LLM_DASHSCOPE_MODELS = 'qwen3.8-27b,qwen3.8-flash';
-    const body = new ChatController(service()).listModels();
+    const body = await new ChatController(service()).listModels({ sub: 'user-1' } as never);
     expect(body.defaultModelId).toBe('deepseek-flash');
     expect(body.models.map((item) => item.id)).toEqual([
       'qwen3.8-27b',
@@ -238,14 +246,14 @@ describe('chat model routing', () => {
     ]);
   });
 
-  it('returns the overridden Tongyi list and LLM_MODEL as the default', () => {
+  it('returns the overridden Tongyi list and LLM_MODEL as the default', async () => {
     clearLlmEnv();
     process.env.LLM_PROVIDER = 'dashscope';
     process.env.DASHSCOPE_API_KEY = 'dashscope-key';
     process.env.LLM_DASHSCOPE_MODELS = ' qwen3.8-27b, qwen3.8-flash, qwen3.8-27b ,qwen3.8-max-0902 ';
     process.env.LLM_MODEL = 'qwen3.8-flash';
 
-    const body = new ChatController(service()).listModels();
+    const body = await new ChatController(service()).listModels({ sub: 'user-1' } as never);
     expect(body.defaultModelId).toBe('qwen3.8-flash');
     expect(body.models.map((item) => item.id)).toEqual([
       'qwen3.8-27b',
@@ -308,10 +316,14 @@ describe('chat model routing', () => {
           role: data.role,
           content: data.content
         }))
+      },
+      userProviderKey: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findUnique: jest.fn().mockResolvedValue(null)
       }
     };
     const chat = new ChatService(sessionService as never, prisma as never, http as never);
-    return { chat, http, sessionService };
+    return { chat, http, sessionService, prisma };
   };
 
   type SentChatBody = {
@@ -555,5 +567,370 @@ describe('chat model routing', () => {
       expect.objectContaining({ model: 'qwen3.8-27b' }),
       expect.any(Object)
     );
+  });
+
+  it('saves a quota notice and attaches sessionId when upstream returns 403 free quota exhausted', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const { chat, http, prisma } = createStreamChat(null);
+    http.post.mockReturnValue(
+      throwError(() => ({
+        message: 'Request failed with status code 403',
+        response: {
+          status: 403,
+          data: { error: { message: 'Free quota exhausted', code: 'Arrearage' } }
+        }
+      }))
+    );
+
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '你好' }], undefined, 'qwen3.8-flash')
+    ).rejects.toMatchObject({ sessionId: 'created-session' });
+
+    const contents = prisma.message.create.mock.calls.map(
+      (call: [{ data: { role: string; content: string } }]) => call[0].data
+    );
+    expect(contents).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role: 'USER', content: '你好' }),
+        expect.objectContaining({ role: 'ASSISTANT', content: quotaExhaustedMessage('platform') })
+      ])
+    );
+  });
+
+  it('does not save a quota notice for a generic upstream 403', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const { chat, http, prisma } = createStreamChat(null);
+    http.post.mockReturnValue(
+      throwError(() => ({
+        message: 'Request failed with status code 403',
+        response: { status: 403, data: { error: { message: 'Invalid API key' } } }
+      }))
+    );
+
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '你好' }], undefined, 'qwen3.8-flash')
+    ).rejects.toMatchObject({ sessionId: 'created-session' });
+
+    const roles = prisma.message.create.mock.calls.map((call: [{ data: { role: string } }]) => call[0].data.role);
+    expect(roles).toEqual(['USER']);
+  });
+});
+
+describe('chat rewrite', () => {
+  const createRewriteChat = (session: { llmModelId: string | null } | null = { llmModelId: 'qwen3.8-flash' }) => {
+    const http = { post: jest.fn(() => of({ data: { on() {} } })) };
+    const sessionService = {
+      findSessionForChat: jest.fn(async () => session),
+      existSession: jest.fn(async () => Boolean(session)),
+      createSession: jest.fn(async () => ({ id: 'created-session' })),
+      setSessionLlmModelIdIfNull: jest.fn(async () => undefined)
+    };
+    const tx = {
+      message: {
+        update: jest.fn(async () => ({})),
+        deleteMany: jest.fn(async () => ({ count: 2 })),
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: 99, ...data }))
+      }
+    };
+    const prisma = {
+      message: {
+        findFirst: jest.fn(),
+        create: jest.fn(async ({ data }: { data: { sessionId: string; role: string; content: string } }) => ({
+          id: 1,
+          sessionId: data.sessionId,
+          role: data.role,
+          content: data.content
+        })),
+        update: tx.message.update,
+        deleteMany: tx.message.deleteMany
+      },
+      userProviderKey: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findUnique: jest.fn().mockResolvedValue(null)
+      },
+      $transaction: jest.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx))
+    };
+    const chat = new ChatService(sessionService as never, prisma as never, http as never);
+    return { chat, http, sessionService, prisma, tx };
+  };
+
+  const userRow = { id: 12, sessionId: 'session-1', role: 'USER', content: '原问题' };
+  const assistantRow = { id: 15, sessionId: 'session-1', role: 'ASSISTANT', content: '原回答' };
+
+  beforeEach(() => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+  });
+
+  it('opens a rewrite stream without inserting a new user message', async () => {
+    const { chat, http, prisma, sessionService } = createRewriteChat();
+    prisma.message.findFirst.mockResolvedValue(userRow);
+
+    const result = await chat.chatStream(
+      'user-1',
+      [{ role: 'user', content: '改写后的问题' }],
+      'session-1',
+      'qwen3.8-flash',
+      undefined,
+      { editUserMessageId: 12 }
+    );
+
+    expect(result.sessionId).toBe('session-1');
+    expect(result.rewrite).toEqual({
+      type: 'edit',
+      sessionId: 'session-1',
+      userMessageId: 12,
+      content: '改写后的问题'
+    });
+    expect(prisma.message.create).not.toHaveBeenCalled();
+    expect(sessionService.createSession).not.toHaveBeenCalled();
+    expect(sessionService.setSessionLlmModelIdIfNull).not.toHaveBeenCalled();
+    expect(http.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('prepares assistant regeneration without deleting history before the stream starts', async () => {
+    const { chat, prisma, tx } = createRewriteChat();
+    prisma.message.findFirst.mockResolvedValue(assistantRow);
+
+    const result = await chat.chatStream(
+      'user-1',
+      [
+        { role: 'user', content: '原问题' },
+        { role: 'assistant', content: '原回答' },
+        { role: 'user', content: '原问题' }
+      ],
+      'session-1',
+      'qwen3.8-flash',
+      undefined,
+      { regenerateAssistantMessageId: 15 }
+    );
+
+    expect(result.rewrite).toEqual({
+      type: 'regenerate',
+      sessionId: 'session-1',
+      assistantMessageId: 15
+    });
+    expect(prisma.message.create).not.toHaveBeenCalled();
+    expect(tx.message.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects rewrite when the session does not exist', async () => {
+    const { chat, http, prisma } = createRewriteChat(null);
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '改写' }], 'missing', 'qwen3.8-flash', undefined, {
+        editUserMessageId: 12
+      })
+    ).rejects.toThrow('会话不存在');
+    expect(http.post).not.toHaveBeenCalled();
+    expect(prisma.message.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects setting both rewrite fields, missing sessionId, or the wrong message role', async () => {
+    const { chat, prisma } = createRewriteChat();
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '改写' }], 'session-1', undefined, undefined, {
+        editUserMessageId: 12,
+        regenerateAssistantMessageId: 15
+      })
+    ).rejects.toThrow('不能同时编辑用户消息并重新生成助手消息');
+
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '改写' }], undefined, undefined, undefined, {
+        editUserMessageId: 12
+      })
+    ).rejects.toThrow('改写已发送消息时必须指定会话');
+
+    prisma.message.findFirst.mockResolvedValue({ ...userRow, role: 'ASSISTANT' });
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '改写' }], 'session-1', undefined, undefined, {
+        editUserMessageId: 12
+      })
+    ).rejects.toThrow('只能编辑用户消息');
+
+    prisma.message.findFirst.mockResolvedValue(null);
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '原问题' }], 'session-1', undefined, undefined, {
+        regenerateAssistantMessageId: 15
+      })
+    ).rejects.toThrow('消息不存在');
+  });
+
+  it('does not persist a quota notice when opening a rewrite stream fails', async () => {
+    const { chat, http, prisma, tx } = createRewriteChat();
+    prisma.message.findFirst.mockResolvedValue(userRow);
+    http.post.mockReturnValue(
+      throwError(() => ({
+        message: 'Request failed with status code 403',
+        response: {
+          status: 403,
+          data: { error: { message: 'Free quota exhausted', code: 'Arrearage' } }
+        }
+      }))
+    );
+
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '改写后的问题' }], 'session-1', 'qwen3.8-flash', undefined, {
+        editUserMessageId: 12
+      })
+    ).rejects.toMatchObject({ sessionId: 'session-1' });
+
+    expect(prisma.message.create).not.toHaveBeenCalled();
+    expect(tx.message.update).not.toHaveBeenCalled();
+    expect(tx.message.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('commits an edit by updating the user message, deleting later rows, and saving the new assistant', async () => {
+    const { chat, tx, sessionService } = createRewriteChat();
+    await chat.commitRewrite(
+      'user-1',
+      { type: 'edit', sessionId: 'session-1', userMessageId: 12, content: '改写后的问题' },
+      '新的回答'
+    );
+
+    expect(sessionService.existSession).toHaveBeenCalledWith('session-1', 'user-1');
+    expect(tx.message.update).toHaveBeenCalledWith({
+      where: { id: 12 },
+      data: { content: '改写后的问题' }
+    });
+    expect(tx.message.deleteMany).toHaveBeenCalledWith({
+      where: { sessionId: 'session-1', id: { gt: 12 } }
+    });
+    expect(tx.message.create).toHaveBeenCalledWith({
+      data: { sessionId: 'session-1', role: 'ASSISTANT', content: '新的回答' }
+    });
+  });
+
+  it('commits a regeneration by deleting the target assistant and later messages in the same session', async () => {
+    const { chat, tx } = createRewriteChat();
+    await chat.commitRewrite(
+      'user-1',
+      { type: 'regenerate', sessionId: 'session-1', assistantMessageId: 15 },
+      '新的回答',
+      '思考'
+    );
+
+    expect(tx.message.update).not.toHaveBeenCalled();
+    expect(tx.message.deleteMany).toHaveBeenCalledWith({
+      where: { sessionId: 'session-1', id: { gte: 15 } }
+    });
+    expect(tx.message.create).toHaveBeenCalledWith({
+      data: { sessionId: 'session-1', role: 'ASSISTANT', content: '新的回答', reasoning: '思考' }
+    });
+  });
+
+  it('still rejects a model switch during rewrite', async () => {
+    const { chat, http } = createRewriteChat({ llmModelId: 'qwen3.7-plus' });
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '改写' }], 'session-1', 'qwen3.8-flash', undefined, {
+        editUserMessageId: 12
+      })
+    ).rejects.toThrow('当前会话已绑定模型');
+    expect(http.post).not.toHaveBeenCalled();
+  });
+});
+
+describe('chat user provider keys', () => {
+  const saved = snapshotEnv();
+  const savedJwt = process.env.JWT_SECRET;
+  const savedUserSecret = process.env.USER_API_KEY_SECRET;
+
+  afterEach(() => {
+    restoreEnv(saved);
+    if (savedJwt === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = savedJwt;
+    if (savedUserSecret === undefined) delete process.env.USER_API_KEY_SECRET;
+    else process.env.USER_API_KEY_SECRET = savedUserSecret;
+  });
+
+  const createChat = () => {
+    const http = { post: jest.fn(() => of({ data: { on() {} } })) };
+    const sessionService = {
+      findSessionForChat: jest.fn(async () => ({ llmModelId: null })),
+      existSession: jest.fn(async () => false),
+      createSession: jest.fn(async () => ({ id: 'created-session' })),
+      setSessionLlmModelIdIfNull: jest.fn(async () => undefined)
+    };
+    const prisma = {
+      message: {
+        create: jest.fn(async ({ data }: { data: { sessionId: string; role: string; content: string } }) => ({
+          id: 'msg-1',
+          sessionId: data.sessionId || 'created-session',
+          role: data.role,
+          content: data.content
+        }))
+      },
+      userProviderKey: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findUnique: jest.fn().mockResolvedValue(null)
+      }
+    };
+    const chat = new ChatService(sessionService as never, prisma as never, http as never);
+    return { chat, http, prisma };
+  };
+
+  it('prefers a configured user key and falls back to the platform key after it is cleared', async () => {
+    clearLlmEnv();
+    process.env.JWT_SECRET = 'test-jwt-secret';
+    process.env.DASHSCOPE_API_KEY = 'platform-dashscope-key';
+    const { chat, http, prisma } = createChat();
+    prisma.userProviderKey.findUnique.mockResolvedValue({ secret: encryptSecret('user-dashscope-key') });
+
+    const first = await chat.chatStream('user-1', [{ role: 'user', content: '你好' }], undefined, 'qwen3.8-flash');
+    expect(first.keySource).toBe('user');
+    expect(http.post.mock.calls[0][2].headers.Authorization).toBe('Bearer user-dashscope-key');
+    expect(JSON.stringify(http.post.mock.calls[0][1])).not.toContain('user-dashscope-key');
+
+    prisma.userProviderKey.findUnique.mockResolvedValue(null);
+    http.post.mockClear();
+    const second = await chat.chatStream('user-1', [{ role: 'user', content: '再问' }], undefined, 'qwen3.8-flash');
+    expect(second.keySource).toBe('platform');
+    expect(http.post.mock.calls[0][2].headers.Authorization).toBe('Bearer platform-dashscope-key');
+  });
+
+  it('makes a provider selectable for a user who has their own key even if the platform key is missing', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const { chat, prisma } = createChat();
+    expect(chat.listSelectableModels().find((item) => item.id === 'deepseek-flash')?.available).toBe(false);
+
+    prisma.userProviderKey.findMany.mockResolvedValue([{ provider: 'openai_compatible' }]);
+    const models = await chat.listSelectableModelsForUser('user-1');
+    expect(models.find((item) => item.id === 'deepseek-flash')?.available).toBe(true);
+    expect(models.find((item) => item.id === 'qwen3.8-flash')?.available).toBe(true);
+  });
+
+  it('saves a distinguished quota tip for a user key and does not persist key material', async () => {
+    clearLlmEnv();
+    process.env.JWT_SECRET = 'test-jwt-secret';
+    process.env.DASHSCOPE_API_KEY = 'platform-dashscope-key';
+    const { chat, http, prisma } = createChat();
+    prisma.userProviderKey.findUnique.mockResolvedValue({ secret: encryptSecret('user-dashscope-key') });
+    http.post.mockReturnValue(
+      throwError(() => ({
+        message: 'Request failed with status code 403',
+        response: {
+          status: 403,
+          data: { error: { message: 'Free quota exhausted', code: 'Arrearage' } }
+        }
+      }))
+    );
+
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '你好' }], undefined, 'qwen3.8-flash')
+    ).rejects.toMatchObject({ sessionId: 'created-session', keySource: 'user' });
+
+    const contents = prisma.message.create.mock.calls.map(
+      (call: [{ data: { role: string; content: string } }]) => call[0].data
+    );
+    expect(contents).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role: 'USER', content: '你好' }),
+        expect.objectContaining({ role: 'ASSISTANT', content: quotaExhaustedMessage('user') })
+      ])
+    );
+    expect(JSON.stringify(contents)).not.toContain('user-dashscope-key');
+    expect(quotaExhaustedMessage('user')).toContain(QUOTA_EXHAUSTED_MESSAGE);
   });
 });

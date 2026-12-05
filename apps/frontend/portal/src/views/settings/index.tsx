@@ -7,10 +7,14 @@ import { useNarrowLayout } from '@/hooks/useNarrowLayout';
 import { requestLogoutAllDevices, updateCurrentUserPassword } from '@/services/api/auth';
 import { requestChatModels, type ChatModelOption } from '@/services/api/chat';
 import {
+  clearUserProviderKey,
   requestUserDefaultModel,
   requestUserProfile,
+  requestUserProviderKeys,
   updateUserDefaultModel,
   updateUserProfile,
+  updateUserProviderKey,
+  type ProviderKeyStatus,
   type UserProfile
 } from '@/services/api/user';
 import { useUserStore } from '@/store/user';
@@ -92,6 +96,11 @@ export default function SettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [providerKeys, setProviderKeys] = useState<ProviderKeyStatus[]>([]);
+  const [providerKeyDrafts, setProviderKeyDrafts] = useState<Record<string, string>>({});
+  const [providerKeysLoading, setProviderKeysLoading] = useState(true);
+  const [providerKeysError, setProviderKeysError] = useState('');
+  const [providerKeySaving, setProviderKeySaving] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -137,6 +146,89 @@ export default function SettingsPage() {
       cancelled = true;
     };
   }, []);
+
+  const applyProviderKeys = (list: ProviderKeyStatus[]) => {
+    setProviderKeys(list);
+    setProviderKeyDrafts({});
+  };
+
+  const reloadDefaultModels = () =>
+    Promise.all([requestChatModels(), requestUserDefaultModel()]).then(
+      ([{ models: list, defaultModelId }, preference]) => {
+        const effective =
+          preference.effectiveModelId || resolveEffectiveModelId(preference.defaultModelId, list, defaultModelId);
+        setModels(list);
+        setSystemDefaultId(defaultModelId);
+        setSavedDefaultId(preference.defaultModelId);
+        setEffectiveModelId(effective);
+        setLoadError('');
+      }
+    );
+
+  useEffect(() => {
+    let cancelled = false;
+    setProviderKeysLoading(true);
+    requestUserProviderKeys()
+      .then((data) => {
+        if (cancelled) return;
+        applyProviderKeys(data.providers);
+        setProviderKeysError('');
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setProviderKeysError('API Key 配置加载失败，请稍后重试');
+      })
+      .finally(() => {
+        if (!cancelled) setProviderKeysLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleSaveProviderKey = (provider: ProviderKeyStatus['provider']) => {
+    const apiKey = (providerKeyDrafts[provider] || '').trim();
+    if (!apiKey || providerKeySaving) return;
+    setProviderKeySaving(provider);
+    updateUserProviderKey(provider, apiKey)
+      .then((data) => {
+        applyProviderKeys(data.providers);
+        message.success('已保存');
+        return reloadDefaultModels();
+      })
+      .catch((error: unknown) => {
+        message.error(error instanceof Error && error.message ? error.message : 'API Key 保存失败');
+      })
+      .finally(() => {
+        setProviderKeySaving(null);
+      });
+  };
+
+  const handleClearProviderKey = (provider: ProviderKeyStatus['provider']) => {
+    if (providerKeySaving) return;
+    Modal.confirm({
+      title: '清除该服务商的 API Key？',
+      content: '清除后，该服务商的对话将改用平台密钥。',
+      okText: '清除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: () => {
+        setProviderKeySaving(provider);
+        return clearUserProviderKey(provider)
+          .then((data) => {
+            applyProviderKeys(data.providers);
+            message.success('已清除');
+            return reloadDefaultModels();
+          })
+          .catch((error: unknown) => {
+            message.error(error instanceof Error && error.message ? error.message : 'API Key 清除失败');
+          })
+          .finally(() => {
+            setProviderKeySaving(null);
+          });
+      }
+    });
+  };
 
   const savedUnavailable = Boolean(
     savedDefaultId && !models.some((item) => item.id === savedDefaultId && item.available)
@@ -346,6 +438,55 @@ export default function SettingsPage() {
             选择界面主题；跟随系统会随设备外观自动切换。
           </Typography.Paragraph>
           <ThemeSwitch block />
+        </section>
+
+        <section className="settings-page__card">
+          <Typography.Title level={5} className="settings-page__section-title">
+            模型 API Key
+          </Typography.Title>
+          <Typography.Paragraph type="secondary" className="settings-page__description">
+            为已接入的模型服务商填写自己的 API Key。已配置时，该服务商的对话会使用你的
+            Key；未配置则仍使用平台密钥。保存后只显示已配置或未配置，不会回显密钥内容。
+          </Typography.Paragraph>
+          {providerKeysError ? <Typography.Text type="danger">{providerKeysError}</Typography.Text> : null}
+          {providerKeysLoading && !providerKeys.length && !providerKeysError ? (
+            <Typography.Text type="secondary">正在加载…</Typography.Text>
+          ) : null}
+          {providerKeys.map((item) => (
+            <div key={item.provider} className="settings-page__provider-key">
+              <div className="settings-page__provider-key-head">
+                <Typography.Text strong>{item.name}</Typography.Text>
+                <Typography.Text type={item.configured ? 'success' : 'secondary'}>
+                  {item.configured ? '已配置' : '未配置'}
+                </Typography.Text>
+              </div>
+              <Input.Password
+                value={providerKeyDrafts[item.provider] ?? ''}
+                autoComplete="off"
+                placeholder={item.configured ? '重新输入以更新' : '请输入 API Key'}
+                disabled={providerKeySaving === item.provider}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setProviderKeyDrafts((current) => ({ ...current, [item.provider]: next }));
+                }}
+              />
+              <div className="settings-page__provider-key-actions">
+                <Button
+                  type="primary"
+                  disabled={!(providerKeyDrafts[item.provider] || '').trim()}
+                  loading={providerKeySaving === item.provider}
+                  onClick={() => handleSaveProviderKey(item.provider)}>
+                  保存
+                </Button>
+                <Button
+                  danger
+                  disabled={!item.configured || providerKeySaving === item.provider}
+                  onClick={() => handleClearProviderKey(item.provider)}>
+                  清除
+                </Button>
+              </div>
+            </div>
+          ))}
         </section>
 
         <section className="settings-page__card">

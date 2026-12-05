@@ -49,4 +49,5 @@ test('新会话选择器以个人默认为准，临时改选不写回设置中�
   assert.match(source, /resolveEffectiveModelId/);
   assert.match(source, /pickedByUser/);
   assert.doesNotMatch(source, /updateUserDefaultModel/);
+  assert.doesNotMatch(source, /Segmented/);
 });

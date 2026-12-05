@@ -5,6 +5,22 @@ import { SessionService } from 'src/modules/session/services/session.service';
 import { PrismaService } from 'src/infrastructure/database/prisma.service';
 import { lowerCaseToRole, roleToLowerCase } from 'src/utils/role.utils';
 import type { ResponseFormatWire } from '../dtos/chat.dto';
+import { decryptSecret } from 'src/common/crypto/secret-box';
+import {
+  attachUpstreamHttpBody,
+  isQuotaExhausted,
+  quotaExhaustedMessage,
+  withSessionId
+} from '../utils/quota-exhausted';
+import { withKeySource, type ApiKeySource } from '../utils/user-provider-key';
+import {
+  ChatRewriteError,
+  parseChatRewrite,
+  rewriteDeleteWhere,
+  type ChatRewriteFields,
+  type PreparedRewrite
+} from '../utils/chat-rewrite';
+import { Role } from 'src/constants/role.const';
 
 /** 和前端约定一致的消息结构 */
 export type ChatStreamMessage = { role: string; content: string };
@@ -258,16 +274,57 @@ export class ChatService {
     return '';
   }
 
-  private resolveApiKeyFor(provider: LlmProviderName): string {
-    const key = this.apiKeyFor(provider);
-    if (!key) throw new BadRequestException(missingKeyReason(provider));
-    return key;
+  private async userApiKeyFor(userId: string, provider: LlmProviderName): Promise<string> {
+    const row = await this.prisma.userProviderKey.findUnique({
+      where: { userId_provider: { userId, provider } },
+      select: { secret: true }
+    });
+    if (!row?.secret) return '';
+    try {
+      return decryptSecret(row.secret).trim();
+    } catch {
+      // 已配置但无法解密：按用户 Key 无效处理，不要悄悄回退到平台密钥。
+      throw withKeySource(Object.assign(new Error('invalid api key'), { status: 401 }), 'user');
+    }
   }
 
-  /** 给新会话选择器用：只暴露当前部署的可选模型，并写明缺哪家密钥 */
+  /**
+   * 优先使用当前用户为该服务商配置的 Key；未配置时再走平台密钥。
+   * 两边都没有时拒绝，避免先写入会话。
+   */
+  private async resolveApiKeyFor(
+    provider: LlmProviderName,
+    userId: string
+  ): Promise<{ key: string; source: ApiKeySource }> {
+    const userKey = await this.userApiKeyFor(userId, provider);
+    if (userKey) return { key: userKey, source: 'user' };
+    const key = this.apiKeyFor(provider);
+    if (!key) throw new BadRequestException(missingKeyReason(provider));
+    return { key, source: 'platform' };
+  }
+
+  /** 给新会话选择器用：只暴露当前部署的可选模型，并写明缺哪家密钥。仅看平台密钥。 */
   listSelectableModels(): SelectableChatModel[] {
     return resolveSelectableCatalog().map((item) => {
       const available = Boolean(this.apiKeyFor(item.provider));
+      return {
+        id: item.id,
+        provider: item.provider,
+        available,
+        unavailableReason: available ? null : missingKeyReason(item.provider)
+      };
+    });
+  }
+
+  /** 当前用户已配置自己的 Key 时，即使平台未配该服务商，对应模型也可选。 */
+  async listSelectableModelsForUser(userId: string): Promise<SelectableChatModel[]> {
+    const rows = await this.prisma.userProviderKey.findMany({
+      where: { userId },
+      select: { provider: true }
+    });
+    const userProviders = new Set(rows.map((row) => row.provider));
+    return resolveSelectableCatalog().map((item) => {
+      const available = Boolean(this.apiKeyFor(item.provider)) || userProviders.has(item.provider);
       return {
         id: item.id,
         provider: item.provider,
@@ -355,7 +412,7 @@ export class ChatService {
   /**
    * 1. 解析会话绑定与模型线路，缺密钥时直接拒绝，避免先写入会话
    * 2. 按解析后的模型套用上下文预算并规范化（校验最后一条必须是 user）
-   * 3. 把用户这条话写入数据库
+   * 3. 普通发送把用户这条话写入数据库；就地改写先不改库，等生成成功再提交
    * 4. 向大模型发起流式请求，把 Node 可读流交给 Controller 去 pipe 给浏览器
    */
   async chatStream(
@@ -363,15 +420,19 @@ export class ChatService {
     messages: ChatStreamMessage[],
     sessionId?: string,
     modelId?: string,
-    responseFormat?: ResponseFormat
+    responseFormat?: ResponseFormat,
+    rewriteFields?: ChatRewriteFields
   ) {
-    let effectiveSessionId = sessionId?.trim() || undefined;
+    const requestedSessionId = sessionId?.trim() || undefined;
+    let effectiveSessionId = requestedSessionId;
     let boundModelId: string | null = null;
+    let sessionFound = false;
     if (effectiveSessionId) {
       const binding = await this.sessionService.findSessionForChat(userId, effectiveSessionId);
       if (!binding) {
         effectiveSessionId = undefined;
       } else {
+        sessionFound = true;
         boundModelId = binding.llmModelId?.trim() || null;
       }
     }
@@ -383,18 +444,113 @@ export class ChatService {
 
     const effectiveModelInput = boundModelId || reqModel || undefined;
     const { provider, model } = this.resolveLlmFromRequest(effectiveModelInput);
-    const key = this.resolveApiKeyFor(provider);
+    const { key, source } = await this.resolveApiKeyFor(provider, userId);
 
     const normalizedMessages = this.normalizeContext(messages, resolveContextBudget(model), responseFormat);
     const userContent = normalizedMessages[normalizedMessages.length - 1].content;
     const persistModelId = boundModelId ? undefined : reqModel || model;
 
+    let rewriteIntent;
+    try {
+      rewriteIntent = parseChatRewrite({
+        sessionId: requestedSessionId,
+        editUserMessageId: rewriteFields?.editUserMessageId,
+        regenerateAssistantMessageId: rewriteFields?.regenerateAssistantMessageId
+      });
+    } catch (error) {
+      if (error instanceof ChatRewriteError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
+
+    if (rewriteIntent) {
+      if (!sessionFound || !effectiveSessionId) {
+        throw new BadRequestException('会话不存在');
+      }
+      const rewrite = await this.prepareRewrite(rewriteIntent, userContent);
+      try {
+        const stream = await this.openProviderStream(provider, model, normalizedMessages, key);
+        return { stream, sessionId: effectiveSessionId, provider, keySource: source, rewrite };
+      } catch (error) {
+        const enriched = withKeySource(await attachUpstreamHttpBody(error), source);
+        // 生成失败时不改已有历史，也不写入额度提示，避免刷新后看起来像改写已成功。
+        throw withSessionId(enriched, effectiveSessionId);
+      }
+    }
+
     const msg = await this.sendMsg(userId, 'user', userContent, effectiveSessionId, {
       llmModelId: persistModelId
     });
     const realSessionId = msg.sessionId;
-    const stream = await this.openProviderStream(provider, model, normalizedMessages, key);
-    return { stream, sessionId: realSessionId, provider };
+    try {
+      const stream = await this.openProviderStream(provider, model, normalizedMessages, key);
+      return { stream, sessionId: realSessionId, provider, keySource: source };
+    } catch (error) {
+      const enriched = withKeySource(await attachUpstreamHttpBody(error), source);
+      if (isQuotaExhausted(enriched)) {
+        await this.saveAssistantMsg(userId, realSessionId, quotaExhaustedMessage(source));
+      }
+      throw withSessionId(enriched, realSessionId);
+    }
+  }
+
+  private async prepareRewrite(
+    intent: NonNullable<ReturnType<typeof parseChatRewrite>>,
+    userContent: string
+  ): Promise<PreparedRewrite> {
+    if (intent.type === 'edit') {
+      const row = await this.prisma.message.findFirst({
+        where: { id: intent.userMessageId, sessionId: intent.sessionId }
+      });
+      if (!row) throw new BadRequestException('消息不存在');
+      if (row.role !== Role.USER) throw new BadRequestException('只能编辑用户消息');
+      const content = userContent.trim();
+      if (!content) throw new BadRequestException('编辑内容不能为空');
+      return { type: 'edit', sessionId: intent.sessionId, userMessageId: intent.userMessageId, content };
+    }
+
+    const row = await this.prisma.message.findFirst({
+      where: { id: intent.assistantMessageId, sessionId: intent.sessionId }
+    });
+    if (!row) throw new BadRequestException('消息不存在');
+    if (row.role !== Role.ASSISTANT) throw new BadRequestException('只能重新生成助手消息');
+    return {
+      type: 'regenerate',
+      sessionId: intent.sessionId,
+      assistantMessageId: intent.assistantMessageId
+    };
+  }
+
+  /**
+   * 生成成功后再改写历史：更新/删除目标消息，并写入新的助手回复。
+   * 必须在同一事务里完成，避免只删了后续消息却没有新回复。
+   */
+  async commitRewrite(userId: string, rewrite: PreparedRewrite, content: string, reasoning?: string) {
+    const text = content.trim();
+    const thought = reasoning?.trim();
+    if (!text && !thought) return;
+    if (!(await this.sessionService.existSession(rewrite.sessionId, userId))) {
+      throw new BadRequestException('会话不存在');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      if (rewrite.type === 'edit') {
+        await tx.message.update({
+          where: { id: rewrite.userMessageId },
+          data: { content: rewrite.content }
+        });
+      }
+      await tx.message.deleteMany({ where: rewriteDeleteWhere(rewrite) });
+      await tx.message.create({
+        data: {
+          sessionId: rewrite.sessionId,
+          role: Role.ASSISTANT,
+          content: text,
+          ...(thought ? { reasoning: thought } : {})
+        }
+      });
+    });
   }
 
   /**
@@ -413,17 +569,21 @@ export class ChatService {
         : (process.env.LLM_BASE_URL || 'https://api.deepseek.com/v1').replace(/\/$/, '');
     const body = buildProviderChatBody(provider, model, messages);
 
-    const res = await firstValueFrom(
-      this.http.post(`${base}/chat/completions`, body, {
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${key}`
-        },
-        responseType: 'stream',
-        timeout: 120000
-      })
-    );
-    return res.data as NodeJS.ReadableStream;
+    try {
+      const res = await firstValueFrom(
+        this.http.post(`${base}/chat/completions`, body, {
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${key}`
+          },
+          responseType: 'stream',
+          timeout: 120000
+        })
+      );
+      return res.data as NodeJS.ReadableStream;
+    } catch (error) {
+      throw await attachUpstreamHttpBody(error);
+    }
   }
 
   async saveAssistantMsg(userId: string, sessionId: string, content: string, reasoning?: string) {

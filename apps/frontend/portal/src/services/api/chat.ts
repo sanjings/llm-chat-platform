@@ -1,9 +1,33 @@
 import type { Message } from '@/store/chat';
-import { readStream, type StreamTextDelta } from '@/utils/stream';
+import { ChatStreamError, readStream, type StreamTextDelta } from '@/utils/stream';
 import { getCache } from '@/utils/cache';
 import { safeParse } from '@/utils';
 import { ApiResponseCode, requestGet } from '@/services/request';
 import type { ResponseFormatType } from '@/constants/chat';
+import { isQuotaExhausted, QUOTA_EXHAUSTED_CODE } from '@/utils/quotaExhausted';
+import {
+  asApiKeySource,
+  isInvalidApiKey,
+  INVALID_API_KEY_CODE,
+  resolveChatFailureMessage
+} from '@/utils/invalidApiKey';
+
+export class ChatRequestError extends Error {
+  readonly code?: string;
+  readonly sessionId?: string | null;
+  readonly keySource?: 'user' | 'platform';
+
+  constructor(
+    message: string,
+    options?: { code?: string; sessionId?: string | null; keySource?: 'user' | 'platform' }
+  ) {
+    super(message);
+    this.name = 'ChatRequestError';
+    this.code = options?.code;
+    this.sessionId = options?.sessionId;
+    this.keySource = options?.keySource;
+  }
+}
 
 export type ChatModelOption = {
   id: string;
@@ -30,6 +54,8 @@ export async function requestChat(
     signal?: AbortSignal;
     responseFormat?: ResponseFormatType;
     onSessionId?: (sessionId: string) => void;
+    editUserMessageId?: number;
+    regenerateAssistantMessageId?: number;
   }
 ) {
   const token = safeParse(getCache('STORE_USER'))?.state?.token;
@@ -44,19 +70,55 @@ export async function requestChat(
       messages,
       sessionId,
       ...(options?.modelId ? { modelId: options.modelId } : {}),
-      ...(options?.responseFormat ? { responseFormat: options.responseFormat } : {})
+      ...(options?.responseFormat ? { responseFormat: options.responseFormat } : {}),
+      ...(options?.editUserMessageId != null ? { editUserMessageId: options.editUserMessageId } : {}),
+      ...(options?.regenerateAssistantMessageId != null
+        ? { regenerateAssistantMessageId: options.regenerateAssistantMessageId }
+        : {})
     })
   });
   const contentType = res.headers.get('content-type') || '';
   if (contentType.includes('application/json')) {
-    const body = (await res.json().catch(() => null)) as { message?: string } | null;
-    throw new Error(body?.message || '请求失败');
+    const body = (await res.json().catch(() => null)) as {
+      message?: string;
+      data?: { code?: string; sessionId?: string } | null;
+    } | null;
+    const sessionId = body?.data?.sessionId || res.headers.get('session-id') || null;
+    const keySource = asApiKeySource(res.headers.get('key-source'));
+    const code = typeof body?.data?.code === 'string' ? body.data.code : undefined;
+    const raw = body?.message || '请求失败';
+    const message = resolveChatFailureMessage(raw, { code, keySource });
+    throw new ChatRequestError(message, {
+      code:
+        code ||
+        (isQuotaExhausted(raw) ? QUOTA_EXHAUSTED_CODE : isInvalidApiKey(raw) ? INVALID_API_KEY_CODE : undefined),
+      sessionId,
+      keySource
+    });
   }
-  if (!res.ok) throw new Error('请求失败');
+  if (!res.ok) throw new ChatRequestError('请求失败');
   const nextSessionId = res.headers.get('session-id');
+  const keySource = asApiKeySource(res.headers.get('key-source'));
   if (nextSessionId) options?.onSessionId?.(nextSessionId);
   const reader = res.body!.getReader();
-  await readStream(reader, onDelta);
+  try {
+    await readStream(reader, onDelta, { keySource });
+  } catch (error) {
+    const aborted =
+      (error instanceof DOMException && error.name === 'AbortError') ||
+      (error instanceof Error && error.name === 'AbortError');
+    if (aborted || error instanceof ChatRequestError) throw error;
+    const code = error instanceof ChatStreamError ? error.code : undefined;
+    const raw = error instanceof Error && error.message ? error.message : '请求失败';
+    const message = resolveChatFailureMessage(raw, { code, keySource });
+    throw new ChatRequestError(message, {
+      code:
+        code ||
+        (isQuotaExhausted(raw) ? QUOTA_EXHAUSTED_CODE : isInvalidApiKey(raw) ? INVALID_API_KEY_CODE : undefined),
+      sessionId: nextSessionId,
+      keySource
+    });
+  }
   return { sessionId: nextSessionId };
 }
 

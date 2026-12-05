@@ -1,4 +1,4 @@
-import { ApiResponseCode, requestGet, requestPut } from '@/services/request';
+import { ApiResponseCode, requestDelete, requestGet, requestPut } from '@/services/request';
 
 export type UserDefaultModel = {
   defaultModelId: string | null;
@@ -55,4 +55,55 @@ export const updateUserProfile = async (nickname: string) => {
     throw new Error(res.message || '资料保存失败');
   }
   return asProfile(res.data);
+};
+
+export type ProviderKeyStatus = {
+  provider: 'dashscope' | 'openai_compatible';
+  name: string;
+  configured: boolean;
+};
+
+export type ProviderKeyList = {
+  providers: ProviderKeyStatus[];
+};
+
+const asProviderKeyList = (data: ProviderKeyList | undefined): ProviderKeyList => ({
+  providers: Array.isArray(data?.providers)
+    ? data.providers
+        .filter(
+          (item): item is ProviderKeyStatus =>
+            item != null &&
+            (item.provider === 'dashscope' || item.provider === 'openai_compatible') &&
+            typeof item.name === 'string' &&
+            typeof item.configured === 'boolean'
+        )
+        .map((item) => ({ provider: item.provider, name: item.name, configured: item.configured }))
+    : []
+});
+
+/** 读取当前用户在各已接入服务商上的 Key 配置状态，响应中不含密钥明文。 */
+export const requestUserProviderKeys = async () => {
+  const res = await requestGet<ProviderKeyList>('/api/user/provider-keys');
+  if (res.code !== ApiResponseCode.SUCCESS) {
+    throw new Error(res.message || 'API Key 配置加载失败');
+  }
+  return asProviderKeyList(res.data);
+};
+
+/** 保存或更新某个服务商的用户 Key；成功后仍只返回配置状态。 */
+export const updateUserProviderKey = async (provider: ProviderKeyStatus['provider'], apiKey: string) => {
+  const res = await requestPut<ProviderKeyList>('/api/user/provider-keys', { provider, apiKey });
+  if (res.code !== ApiResponseCode.SUCCESS) {
+    throw new Error(res.message || 'API Key 保存失败');
+  }
+  return asProviderKeyList(res.data);
+};
+
+/** 清除某个服务商的用户 Key，随后该服务商回退到平台密钥。 */
+export const clearUserProviderKey = async (provider: ProviderKeyStatus['provider']) => {
+  const res = await requestDelete<ProviderKeyList>(`/api/user/provider-keys/${provider}`);
+  if (res.code !== ApiResponseCode.SUCCESS) {
+    throw new Error(res.message || 'API Key 清除失败');
+  }
+  return asProviderKeyList(res.data);
 };
