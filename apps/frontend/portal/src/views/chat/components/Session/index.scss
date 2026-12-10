@@ -2,25 +2,102 @@
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-height: 0;
+
   .session-search {
     margin-top: 12px;
   }
+
+  .session-toolbar {
+    display: flex;
+    flex-shrink: 0;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 4px 4px;
+
+    &__label {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    &__batch-btn {
+      display: inline-flex;
+      gap: 4px;
+      align-items: center;
+      padding: 3px 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      cursor: pointer;
+      background: transparent;
+      border: 0;
+      border-radius: 6px;
+      transition:
+        background-color 0.14s ease,
+        color 0.14s ease;
+
+      &:hover:not(:disabled) {
+        color: var(--app-text);
+        background: var(--surface-hover);
+      }
+
+      &:disabled {
+        cursor: not-allowed;
+        opacity: 0.45;
+      }
+
+      &--active {
+        color: var(--accent-color);
+        background: var(--accent-soft);
+
+        &:hover:not(:disabled) {
+          color: var(--accent-color);
+          background: var(--accent-soft);
+        }
+      }
+    }
+  }
+
   .session-list {
     flex: 1;
+    min-height: 0;
     padding: 0;
-    margin-top: 12px;
+    margin: 4px 0 0;
     overflow-y: auto;
+
+    &-group {
+      display: flex;
+      gap: 5px;
+      align-items: center;
+      padding: 8px 8px 4px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      list-style: none;
+
+      &__icon {
+        font-size: 11px;
+        color: var(--accent-color);
+      }
+    }
+
     &-item {
       display: flex;
-      gap: 10px;
+      gap: 8px;
       align-items: center;
       justify-content: space-between;
-      padding: 9px;
+      padding: 8px 9px;
       cursor: pointer;
       list-style: none;
       @include ellipsis;
       @include user-select;
-      border-radius: 12px;
+      border-radius: 10px;
+      transition: background-color 0.12s ease;
+
+      &-check {
+        flex-shrink: 0;
+      }
+
       &-title {
         flex: 1;
         min-width: 0;
@@ -28,46 +105,175 @@
         @include ellipsis;
       }
 
-      a {
+      &-pin-badge {
+        display: inline-flex;
+        flex-shrink: 0;
+        align-items: center;
         font-size: 12px;
-        color: var(--link-color);
+        color: var(--accent-color);
+      }
+
+      &-actions {
+        display: none;
+        flex-shrink: 0;
+        gap: 2px;
+        align-items: center;
+      }
+
+      &-pin-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        padding: 0;
+        font-size: 13px;
+        color: var(--text-secondary);
+        cursor: pointer;
+        background: transparent;
+        border: 0;
+        border-radius: 6px;
+
+        &:hover:not(:disabled) {
+          color: var(--accent-color);
+          background: var(--surface-elevated);
+        }
+
+        &:disabled {
+          cursor: not-allowed;
+          opacity: 0.5;
+        }
+      }
+
+      &-ellipsis {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        color: var(--text-secondary);
+        border-radius: 6px;
 
         &:hover {
-          color: var(--link-color);
-          opacity: 0.85;
+          color: var(--app-text);
+          background: var(--surface-elevated);
         }
       }
 
       &.active {
         background-color: var(--surface-active);
-        .session-list-item-ellipsis {
-          display: block;
+
+        .session-list-item-actions {
+          display: inline-flex;
         }
+      }
+
+      &.selected {
+        background-color: var(--accent-soft);
       }
 
       &:hover {
         background-color: var(--surface-hover);
+
+        .session-list-item-actions {
+          display: inline-flex;
+        }
+
+        .session-list-item-pin-badge {
+          display: none;
+        }
       }
-      &-ellipsis {
-        display: none;
+
+      &.selected:hover {
+        background-color: var(--accent-soft);
       }
     }
+
     &-empty {
       padding: 24px 9px;
       color: var(--app-text);
       text-align: center;
       list-style: none;
       opacity: 0.65;
+
       p {
         margin: 0 0 4px;
       }
     }
+
     &-error {
       padding: 9px;
       color: var(--link-color);
       text-align: center;
       cursor: pointer;
       list-style: none;
+    }
+  }
+
+  &--batch {
+    .session-list-item:hover .session-list-item-pin-badge {
+      display: inline-flex;
+    }
+  }
+
+  .session-batch-bar {
+    display: flex;
+    flex-shrink: 0;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 4px 4px;
+    margin-top: 6px;
+    background: var(--surface-elevated);
+    border-top: 1px solid var(--border-subtle);
+
+    &__row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    &__select-all {
+      padding: 2px 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--accent-color);
+      cursor: pointer;
+      background: transparent;
+      border: 0;
+      border-radius: 6px;
+
+      &:hover:not(:disabled) {
+        background: var(--accent-soft);
+      }
+
+      &:disabled {
+        cursor: not-allowed;
+        opacity: 0.45;
+      }
+    }
+
+    &__count {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+  }
+}
+
+@media (max-width: 768px), (hover: none) {
+  .session-container {
+    .session-list-item {
+      &-actions {
+        display: inline-flex;
+      }
+
+      &-pin-btn {
+        display: none;
+      }
+
+      &:hover .session-list-item-pin-badge {
+        display: inline-flex;
+      }
     }
   }
 }

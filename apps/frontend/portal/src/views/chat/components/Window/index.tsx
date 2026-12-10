@@ -3,8 +3,9 @@ import { Button, Skeleton, Tooltip, Typography, message } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_MODEL_ID, ResponseFormatType } from '@/constants/chat';
 import { useNarrowLayout } from '@/hooks/useNarrowLayout';
+import type { SessionItem } from '@/services/api/session';
 import { ApiResponseCode } from '@/services/request';
-import { requestSessionMessagesSessionId, type RequestSessionListResponse } from '@/services/swagger/session';
+import { requestSessionMessagesSessionId } from '@/services/swagger/session';
 import { DRAFT_SESSION_KEY, useChatStore, type Message } from '@/store/chat';
 import {
   downloadMarkdownFile,
@@ -23,7 +24,7 @@ const EXPORT_PAGE_SIZE = '100';
 const MAX_EXPORT_PAGES = 50;
 
 interface ChatViewProps {
-  curSession: RequestSessionListResponse['list'][number] | null;
+  curSession: SessionItem | null;
   onSessionCreated: (sessionId: string) => void;
   onSessionUpdated: () => void;
 }

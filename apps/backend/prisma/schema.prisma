@@ -19,10 +19,13 @@ model Session {
   messages    Message[]
   /** 本会话绑定的前端模型标识（如 qwen3.7-plus）；首条对话写入后不可切换 */
   llmModelId  String?
+  /** 会话置顶时间；非空表示已置顶，侧栏同组内置顶项按置顶时间倒序排列 */
+  pinnedAt    DateTime?
   createTime  DateTime  @default(now())
   updateTime  DateTime  @updatedAt
 
   @@index([userId, updateTime])
+  @@index([userId, pinnedAt, createTime])
 }
 
 enum Role {

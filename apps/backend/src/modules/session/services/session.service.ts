@@ -9,6 +9,15 @@ import {
 } from 'src/common/pagination/message-cursor.util';
 import { sessionSearchWhere } from '../utils/session-search';
 
+const SESSION_ITEM_SELECT = {
+  id: true,
+  title: true,
+  llmModelId: true,
+  pinnedAt: true,
+  createTime: true,
+  updateTime: true
+} as const;
+
 @Injectable()
 export class SessionService {
   constructor(private prisma: PrismaService) {}
@@ -19,16 +28,11 @@ export class SessionService {
     const [list, total] = await Promise.all([
       this.prisma.session.findMany({
         where,
-        orderBy: { createTime: 'desc' },
+        // MySQL 中 DESC 排序会将非 NULL 的 pinnedAt 排在 NULL 之前；同组内按置顶时间倒序，非置顶项按创建时间倒序，id 兜底保证分页确定性。
+        orderBy: [{ pinnedAt: 'desc' }, { createTime: 'desc' }, { id: 'desc' }],
         skip,
         take,
-        select: {
-          id: true,
-          title: true,
-          llmModelId: true,
-          createTime: true,
-          updateTime: true
-        }
+        select: SESSION_ITEM_SELECT
       }),
       this.prisma.session.count({ where })
     ]);
@@ -39,12 +43,8 @@ export class SessionService {
     const session = await this.prisma.session.findUnique({
       where: { id },
       select: {
-        id: true,
-        title: true,
-        userId: true,
-        llmModelId: true,
-        createTime: true,
-        updateTime: true
+        ...SESSION_ITEM_SELECT,
+        userId: true
       }
     });
     if (!session) throw new BadRequestException('会话不存在');
@@ -133,13 +133,63 @@ export class SessionService {
     await this.assertSessionOwner(id, userId);
     return this.prisma.session.update({
       where: { id },
-      data: { title: title.trim().slice(0, 40) || '新对话' }
+      data: { title: title.trim().slice(0, 40) || '新对话' },
+      select: SESSION_ITEM_SELECT
+    });
+  }
+
+  /** 置顶或取消置顶当前用户的会话；已置顶时重复置顶保持原置顶时间。 */
+  async updatePin(id: string, userId: string, pinned: boolean) {
+    const session = await this.prisma.session.findUnique({
+      where: { id },
+      select: { id: true, userId: true, pinnedAt: true }
+    });
+    if (!session) throw new BadRequestException('会话不存在');
+    if (session.userId !== userId) throw new ForbiddenException('无权操作该会话');
+
+    return this.prisma.session.update({
+      where: { id },
+      data: { pinnedAt: pinned ? (session.pinnedAt ?? new Date()) : null },
+      select: SESSION_ITEM_SELECT
     });
   }
 
   async delete(id: string, userId: string) {
     await this.assertSessionOwner(id, userId);
     return this.prisma.session.delete({ where: { id } });
+  }
+
+  /**
+   * 批量删除当前用户的会话。
+   * 严格校验归属权：若传入列表包含任意他人会话，直接抛出 403 且不删除任何记录；
+   * 仅删除并统计实际存在且归属当前用户的会话（已不存在的 ID 幂等跳过，不计入 deletedCount）。
+   */
+  async batchDelete(ids: string[], userId: string) {
+    const uniqueIds = [...new Set(ids.map((id) => (typeof id === 'string' ? id.trim() : '')).filter(Boolean))];
+    if (!uniqueIds.length) {
+      throw new BadRequestException('请至少选择一个会话');
+    }
+
+    const found = await this.prisma.session.findMany({
+      where: { id: { in: uniqueIds } },
+      select: { id: true, userId: true }
+    });
+    if (found.some((row) => row.userId !== userId)) {
+      throw new ForbiddenException('包含无权操作的会话');
+    }
+
+    const ownedIds = found.map((row) => row.id);
+    if (!ownedIds.length) {
+      return { deletedIds: [], deletedCount: 0 };
+    }
+
+    const result = await this.prisma.session.deleteMany({
+      where: { id: { in: ownedIds }, userId }
+    });
+    return {
+      deletedIds: ownedIds,
+      deletedCount: result.count
+    };
   }
 
   async existSession(sessionId: string, userId: string) {

@@ -78,6 +78,7 @@ export const SessionScalarFieldEnum = {
   title: 'title',
   userId: 'userId',
   llmModelId: 'llmModelId',
+  pinnedAt: 'pinnedAt',
   createTime: 'createTime',
   updateTime: 'updateTime'
 } as const

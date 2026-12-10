@@ -29,6 +29,7 @@ export type SessionMinAggregateOutputType = {
   title: string | null
   userId: string | null
   llmModelId: string | null
+  pinnedAt: Date | null
   createTime: Date | null
   updateTime: Date | null
 }
@@ -38,6 +39,7 @@ export type SessionMaxAggregateOutputType = {
   title: string | null
   userId: string | null
   llmModelId: string | null
+  pinnedAt: Date | null
   createTime: Date | null
   updateTime: Date | null
 }
@@ -47,6 +49,7 @@ export type SessionCountAggregateOutputType = {
   title: number
   userId: number
   llmModelId: number
+  pinnedAt: number
   createTime: number
   updateTime: number
   _all: number
@@ -58,6 +61,7 @@ export type SessionMinAggregateInputType = {
   title?: true
   userId?: true
   llmModelId?: true
+  pinnedAt?: true
   createTime?: true
   updateTime?: true
 }
@@ -67,6 +71,7 @@ export type SessionMaxAggregateInputType = {
   title?: true
   userId?: true
   llmModelId?: true
+  pinnedAt?: true
   createTime?: true
   updateTime?: true
 }
@@ -76,6 +81,7 @@ export type SessionCountAggregateInputType = {
   title?: true
   userId?: true
   llmModelId?: true
+  pinnedAt?: true
   createTime?: true
   updateTime?: true
   _all?: true
@@ -158,6 +164,7 @@ export type SessionGroupByOutputType = {
   title: string
   userId: string
   llmModelId: string | null
+  pinnedAt: Date | null
   createTime: Date
   updateTime: Date
   _count: SessionCountAggregateOutputType | null
@@ -188,6 +195,7 @@ export type SessionWhereInput = {
   title?: Prisma.StringFilter<"Session"> | string
   userId?: Prisma.StringFilter<"Session"> | string
   llmModelId?: Prisma.StringNullableFilter<"Session"> | string | null
+  pinnedAt?: Prisma.DateTimeNullableFilter<"Session"> | Date | string | null
   createTime?: Prisma.DateTimeFilter<"Session"> | Date | string
   updateTime?: Prisma.DateTimeFilter<"Session"> | Date | string
   user?: Prisma.XOR<Prisma.UserScalarRelationFilter, Prisma.UserWhereInput>
@@ -199,6 +207,7 @@ export type SessionOrderByWithRelationInput = {
   title?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   llmModelId?: Prisma.SortOrderInput | Prisma.SortOrder
+  pinnedAt?: Prisma.SortOrderInput | Prisma.SortOrder
   createTime?: Prisma.SortOrder
   updateTime?: Prisma.SortOrder
   user?: Prisma.UserOrderByWithRelationInput
@@ -214,6 +223,7 @@ export type SessionWhereUniqueInput = Prisma.AtLeast<{
   title?: Prisma.StringFilter<"Session"> | string
   userId?: Prisma.StringFilter<"Session"> | string
   llmModelId?: Prisma.StringNullableFilter<"Session"> | string | null
+  pinnedAt?: Prisma.DateTimeNullableFilter<"Session"> | Date | string | null
   createTime?: Prisma.DateTimeFilter<"Session"> | Date | string
   updateTime?: Prisma.DateTimeFilter<"Session"> | Date | string
   user?: Prisma.XOR<Prisma.UserScalarRelationFilter, Prisma.UserWhereInput>
@@ -225,6 +235,7 @@ export type SessionOrderByWithAggregationInput = {
   title?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   llmModelId?: Prisma.SortOrderInput | Prisma.SortOrder
+  pinnedAt?: Prisma.SortOrderInput | Prisma.SortOrder
   createTime?: Prisma.SortOrder
   updateTime?: Prisma.SortOrder
   _count?: Prisma.SessionCountOrderByAggregateInput
@@ -240,6 +251,7 @@ export type SessionScalarWhereWithAggregatesInput = {
   title?: Prisma.StringWithAggregatesFilter<"Session"> | string
   userId?: Prisma.StringWithAggregatesFilter<"Session"> | string
   llmModelId?: Prisma.StringNullableWithAggregatesFilter<"Session"> | string | null
+  pinnedAt?: Prisma.DateTimeNullableWithAggregatesFilter<"Session"> | Date | string | null
   createTime?: Prisma.DateTimeWithAggregatesFilter<"Session"> | Date | string
   updateTime?: Prisma.DateTimeWithAggregatesFilter<"Session"> | Date | string
 }
@@ -248,6 +260,7 @@ export type SessionCreateInput = {
   id?: string
   title: string
   llmModelId?: string | null
+  pinnedAt?: Date | string | null
   createTime?: Date | string
   updateTime?: Date | string
   user: Prisma.UserCreateNestedOneWithoutSessionsInput
@@ -259,6 +272,7 @@ export type SessionUncheckedCreateInput = {
   title: string
   userId: string
   llmModelId?: string | null
+  pinnedAt?: Date | string | null
   createTime?: Date | string
   updateTime?: Date | string
   messages?: Prisma.MessageUncheckedCreateNestedManyWithoutSessionInput
@@ -268,6 +282,7 @@ export type SessionUpdateInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   title?: Prisma.StringFieldUpdateOperationsInput | string
   llmModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pinnedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   user?: Prisma.UserUpdateOneRequiredWithoutSessionsNestedInput
@@ -279,6 +294,7 @@ export type SessionUncheckedUpdateInput = {
   title?: Prisma.StringFieldUpdateOperationsInput | string
   userId?: Prisma.StringFieldUpdateOperationsInput | string
   llmModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pinnedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   messages?: Prisma.MessageUncheckedUpdateManyWithoutSessionNestedInput
@@ -289,6 +305,7 @@ export type SessionCreateManyInput = {
   title: string
   userId: string
   llmModelId?: string | null
+  pinnedAt?: Date | string | null
   createTime?: Date | string
   updateTime?: Date | string
 }
@@ -297,6 +314,7 @@ export type SessionUpdateManyMutationInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   title?: Prisma.StringFieldUpdateOperationsInput | string
   llmModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pinnedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
@@ -306,6 +324,7 @@ export type SessionUncheckedUpdateManyInput = {
   title?: Prisma.StringFieldUpdateOperationsInput | string
   userId?: Prisma.StringFieldUpdateOperationsInput | string
   llmModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pinnedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
@@ -321,6 +340,7 @@ export type SessionCountOrderByAggregateInput = {
   title?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   llmModelId?: Prisma.SortOrder
+  pinnedAt?: Prisma.SortOrder
   createTime?: Prisma.SortOrder
   updateTime?: Prisma.SortOrder
 }
@@ -330,6 +350,7 @@ export type SessionMaxOrderByAggregateInput = {
   title?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   llmModelId?: Prisma.SortOrder
+  pinnedAt?: Prisma.SortOrder
   createTime?: Prisma.SortOrder
   updateTime?: Prisma.SortOrder
 }
@@ -339,6 +360,7 @@ export type SessionMinOrderByAggregateInput = {
   title?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   llmModelId?: Prisma.SortOrder
+  pinnedAt?: Prisma.SortOrder
   createTime?: Prisma.SortOrder
   updateTime?: Prisma.SortOrder
 }
@@ -364,6 +386,10 @@ export type StringFieldUpdateOperationsInput = {
 
 export type NullableStringFieldUpdateOperationsInput = {
   set?: string | null
+}
+
+export type NullableDateTimeFieldUpdateOperationsInput = {
+  set?: Date | string | null
 }
 
 export type DateTimeFieldUpdateOperationsInput = {
@@ -430,6 +456,7 @@ export type SessionCreateWithoutUserInput = {
   id?: string
   title: string
   llmModelId?: string | null
+  pinnedAt?: Date | string | null
   createTime?: Date | string
   updateTime?: Date | string
   messages?: Prisma.MessageCreateNestedManyWithoutSessionInput
@@ -439,6 +466,7 @@ export type SessionUncheckedCreateWithoutUserInput = {
   id?: string
   title: string
   llmModelId?: string | null
+  pinnedAt?: Date | string | null
   createTime?: Date | string
   updateTime?: Date | string
   messages?: Prisma.MessageUncheckedCreateNestedManyWithoutSessionInput
@@ -478,6 +506,7 @@ export type SessionScalarWhereInput = {
   title?: Prisma.StringFilter<"Session"> | string
   userId?: Prisma.StringFilter<"Session"> | string
   llmModelId?: Prisma.StringNullableFilter<"Session"> | string | null
+  pinnedAt?: Prisma.DateTimeNullableFilter<"Session"> | Date | string | null
   createTime?: Prisma.DateTimeFilter<"Session"> | Date | string
   updateTime?: Prisma.DateTimeFilter<"Session"> | Date | string
 }
@@ -486,6 +515,7 @@ export type SessionCreateWithoutMessagesInput = {
   id?: string
   title: string
   llmModelId?: string | null
+  pinnedAt?: Date | string | null
   createTime?: Date | string
   updateTime?: Date | string
   user: Prisma.UserCreateNestedOneWithoutSessionsInput
@@ -496,6 +526,7 @@ export type SessionUncheckedCreateWithoutMessagesInput = {
   title: string
   userId: string
   llmModelId?: string | null
+  pinnedAt?: Date | string | null
   createTime?: Date | string
   updateTime?: Date | string
 }
@@ -520,6 +551,7 @@ export type SessionUpdateWithoutMessagesInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   title?: Prisma.StringFieldUpdateOperationsInput | string
   llmModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pinnedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   user?: Prisma.UserUpdateOneRequiredWithoutSessionsNestedInput
@@ -530,6 +562,7 @@ export type SessionUncheckedUpdateWithoutMessagesInput = {
   title?: Prisma.StringFieldUpdateOperationsInput | string
   userId?: Prisma.StringFieldUpdateOperationsInput | string
   llmModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pinnedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
@@ -538,6 +571,7 @@ export type SessionCreateManyUserInput = {
   id?: string
   title: string
   llmModelId?: string | null
+  pinnedAt?: Date | string | null
   createTime?: Date | string
   updateTime?: Date | string
 }
@@ -546,6 +580,7 @@ export type SessionUpdateWithoutUserInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   title?: Prisma.StringFieldUpdateOperationsInput | string
   llmModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pinnedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   messages?: Prisma.MessageUpdateManyWithoutSessionNestedInput
@@ -555,6 +590,7 @@ export type SessionUncheckedUpdateWithoutUserInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   title?: Prisma.StringFieldUpdateOperationsInput | string
   llmModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pinnedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   messages?: Prisma.MessageUncheckedUpdateManyWithoutSessionNestedInput
@@ -564,6 +600,7 @@ export type SessionUncheckedUpdateManyWithoutUserInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   title?: Prisma.StringFieldUpdateOperationsInput | string
   llmModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pinnedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
@@ -604,6 +641,7 @@ export type SessionSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs 
   title?: boolean
   userId?: boolean
   llmModelId?: boolean
+  pinnedAt?: boolean
   createTime?: boolean
   updateTime?: boolean
   user?: boolean | Prisma.UserDefaultArgs<ExtArgs>
@@ -618,11 +656,12 @@ export type SessionSelectScalar = {
   title?: boolean
   userId?: boolean
   llmModelId?: boolean
+  pinnedAt?: boolean
   createTime?: boolean
   updateTime?: boolean
 }
 
-export type SessionOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "title" | "userId" | "llmModelId" | "createTime" | "updateTime", ExtArgs["result"]["session"]>
+export type SessionOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "title" | "userId" | "llmModelId" | "pinnedAt" | "createTime" | "updateTime", ExtArgs["result"]["session"]>
 export type SessionInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   user?: boolean | Prisma.UserDefaultArgs<ExtArgs>
   messages?: boolean | Prisma.Session$messagesArgs<ExtArgs>
@@ -643,6 +682,10 @@ export type $SessionPayload<ExtArgs extends runtime.Types.Extensions.InternalArg
      * * 本会话绑定的前端模型标识（如 qwen3.7-plus）；首条对话写入后不可切换
      */
     llmModelId: string | null
+    /**
+     * * 会话置顶时间；非空表示已置顶，侧栏同组内置顶项按置顶时间倒序排列
+     */
+    pinnedAt: Date | null
     createTime: Date
     updateTime: Date
   }, ExtArgs["result"]["session"]>
@@ -1020,6 +1063,7 @@ export interface SessionFieldRefs {
   readonly title: Prisma.FieldRef<"Session", 'String'>
   readonly userId: Prisma.FieldRef<"Session", 'String'>
   readonly llmModelId: Prisma.FieldRef<"Session", 'String'>
+  readonly pinnedAt: Prisma.FieldRef<"Session", 'DateTime'>
   readonly createTime: Prisma.FieldRef<"Session", 'DateTime'>
   readonly updateTime: Prisma.FieldRef<"Session", 'DateTime'>
 }

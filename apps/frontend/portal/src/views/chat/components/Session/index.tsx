@@ -1,26 +1,45 @@
-import { requestSessionDeleteId, requestSessionDetailId } from '@/services/swagger/session';
-import { requestSessionListPage } from '@/services/api/session';
-import { DeleteOutlined, EllipsisOutlined, FormOutlined, PlusCircleOutlined, SearchOutlined } from '@ant-design/icons';
-import { Button, Dropdown, Input, message, Modal } from 'antd';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  CheckSquareOutlined,
+  DeleteOutlined,
+  EllipsisOutlined,
+  FormOutlined,
+  PlusCircleOutlined,
+  PushpinFilled,
+  PushpinOutlined,
+  SearchOutlined
+} from '@ant-design/icons';
+import { Button, Checkbox, Dropdown, Input, message, Modal, Tooltip } from 'antd';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import type { RequestSessionListResponse } from '@/services/swagger/session';
-import './index.scss';
-import RenameModal from './Rename';
+import { useNarrowLayout } from '@/hooks/useNarrowLayout';
+import {
+  requestBatchDeleteSessions,
+  requestSessionListPage,
+  requestSessionPin,
+  type SessionItem
+} from '@/services/api/session';
 import { ApiResponseCode } from '@/services/request';
+import { requestSessionDeleteId, requestSessionDetailId } from '@/services/swagger/session';
 import { useAppStore } from '@/store/app';
 import { useChatStore } from '@/store/chat';
-import { useNarrowLayout } from '@/hooks/useNarrowLayout';
+import RenameModal from './Rename';
 import {
   createSessionListPager,
   resolveSessionForRoute,
   shouldLoadToFillViewport,
-  type SessionItem,
   type SessionListState
 } from './sessionListPaging';
+import {
+  areAllLoadedSelected,
+  includesActiveSession,
+  isSessionPinned,
+  pruneSelectedSessionIds,
+  splitPinnedSessions,
+  toggleSelectAllLoaded,
+  toggleSessionSelection
+} from './sessionManagement';
 import { normalizeSessionSearchKeyword, SESSION_SEARCH_DEBOUNCE_MS, SESSION_SEARCH_MAX_LENGTH } from './sessionSearch';
-
-type Session = RequestSessionListResponse['list'][number];
+import './index.scss';
 
 /** 距底部多少像素开始预取下一页，避免滚动到底才发请求产生空档。 */
 const LOAD_NEXT_THRESHOLD = 48;
@@ -31,7 +50,7 @@ export default function SessionBox({
   onCreateSession
 }: {
   listVersion: number;
-  onSelectSession: (session: Session) => void;
+  onSelectSession: (session: SessionItem) => void;
   onCreateSession: () => void;
 }) {
   const navigate = useNavigate();
@@ -50,8 +69,12 @@ export default function SessionBox({
     loaded: false,
     scrollRestoreVersion: 0
   });
-  const [curSession, setCurSession] = useState<Session | null>(null);
+  const [curSession, setCurSession] = useState<SessionItem | null>(null);
   const [renameOpen, setRenameOpen] = useState(false);
+  const [pinningId, setPinningId] = useState<string | null>(null);
+  const [batchMode, setBatchMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchDeleting, setBatchDeleting] = useState(false);
   const scrollTopBeforeAppend = useRef(0);
   const shouldRestoreScroll = useRef(false);
   const detailCache = useRef<Record<string, SessionItem | null>>({});
@@ -151,7 +174,7 @@ export default function SessionBox({
     const fetchDetail = async (id: string) => {
       if (id in detailCache.current) return detailCache.current[id];
       const res = await requestSessionDetailId({ id });
-      const detail = res.code === ApiResponseCode.SUCCESS ? res.data : null;
+      const detail = res.code === ApiResponseCode.SUCCESS ? (res.data as SessionItem) : null;
       detailCache.current[id] = detail;
       return detail;
     };
@@ -168,11 +191,65 @@ export default function SessionBox({
     };
   }, [sessionId, state.list, onSelectSession]);
 
+  const loadedIds = useMemo(() => state.list.map((item) => item.id), [state.list]);
+  const effectiveSelectedIds = useMemo(() => pruneSelectedSessionIds(selectedIds, loadedIds), [selectedIds, loadedIds]);
+  const selectedSet = useMemo(() => new Set(effectiveSelectedIds), [effectiveSelectedIds]);
+  const allLoadedSelected = useMemo(
+    () => areAllLoadedSelected(effectiveSelectedIds, loadedIds),
+    [effectiveSelectedIds, loadedIds]
+  );
+  const { pinned: pinnedSessions, unpinned: unpinnedSessions } = useMemo(
+    () => splitPinnedSessions(state.list),
+    [state.list]
+  );
+
   const onListScroll = () => {
     const el = listRef.current;
     if (!el) return;
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - LOAD_NEXT_THRESHOLD) {
       void pagerRef.current?.loadNext();
+    }
+  };
+
+  const exitBatchMode = () => {
+    setBatchMode(false);
+    setSelectedIds([]);
+  };
+
+  const toggleBatchMode = () => {
+    if (batchMode) {
+      exitBatchMode();
+    } else {
+      setBatchMode(true);
+      setSelectedIds([]);
+    }
+  };
+
+  const handleToggleItemSelection = (id: string) => {
+    setSelectedIds((prev) => toggleSessionSelection(pruneSelectedSessionIds(prev, loadedIds), id));
+  };
+
+  const handleToggleSelectAll = () => {
+    setSelectedIds((prev) => toggleSelectAllLoaded(pruneSelectedSessionIds(prev, loadedIds), loadedIds));
+  };
+
+  const onTogglePin = async (item: SessionItem) => {
+    if (pinningId) return;
+    const nextPinned = !isSessionPinned(item);
+    setPinningId(item.id);
+    try {
+      const res = await requestSessionPin(item.id, nextPinned);
+      if (res.code === ApiResponseCode.SUCCESS) {
+        message.success(nextPinned ? '已置顶' : '已取消置顶');
+        if (sessionId && item.id === sessionId && res.data) {
+          onSelectSession(res.data);
+        }
+        resetList();
+      } else {
+        message.error(res.message || (nextPinned ? '置顶失败' : '取消置顶失败'));
+      }
+    } finally {
+      setPinningId(null);
     }
   };
 
@@ -188,8 +265,9 @@ export default function SessionBox({
         const res = await requestSessionDeleteId({ id });
         if (res.code === ApiResponseCode.SUCCESS) {
           message.success('删除成功');
+          removeSession(id);
           if (sessionId && id === sessionId) {
-            removeSession(id);
+            onCreateSession();
             navigate('/chat', { replace: true });
           }
           resetList();
@@ -201,14 +279,159 @@ export default function SessionBox({
     });
   };
 
+  const onBatchDelete = () => {
+    const ids = effectiveSelectedIds;
+    if (!ids.length || batchDeleting) return;
+    const containsActive = includesActiveSession(ids, sessionId);
+    Modal.confirm({
+      title: `确认删除选中的 ${ids.length} 个会话？`,
+      content: containsActive
+        ? '删除后不可恢复。选中的会话包含当前正在查看的对话，删除后将平滑切回空白新对话。'
+        : '删除后不可恢复，确认继续批量删除吗？',
+      icon: null,
+      okText: `删除 (${ids.length})`,
+      okType: 'danger',
+      cancelText: '取消',
+      onOk: async () => {
+        setBatchDeleting(true);
+        try {
+          const res = await requestBatchDeleteSessions(ids);
+          if (res.code !== ApiResponseCode.SUCCESS) {
+            message.error(res.message || '批量删除失败');
+            return Promise.reject();
+          }
+          const deletedIds = res.data?.deletedIds?.length ? res.data.deletedIds : ids;
+          const deletedCount = typeof res.data?.deletedCount === 'number' ? res.data.deletedCount : deletedIds.length;
+          for (const id of deletedIds) {
+            removeSession(id);
+          }
+          if (includesActiveSession(deletedIds, sessionId)) {
+            onCreateSession();
+            navigate('/chat', { replace: true });
+          }
+          exitBatchMode();
+          resetList();
+          message.success(`已删除 ${deletedCount} 个会话`);
+        } finally {
+          setBatchDeleting(false);
+        }
+      }
+    });
+  };
+
+  const renderSessionItem = (item: SessionItem) => {
+    const pinned = isSessionPinned(item);
+    const selected = batchMode && selectedSet.has(item.id);
+    const active = !batchMode && item.id === sessionId;
+    const itemClassName = [
+      'session-list-item',
+      active ? 'active' : '',
+      selected ? 'selected' : '',
+      pinned ? 'pinned' : ''
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    return (
+      <li
+        key={item.id}
+        className={itemClassName}
+        onClick={() => {
+          if (batchMode) {
+            handleToggleItemSelection(item.id);
+            return;
+          }
+          if (narrowLayout) {
+            setCollapsed(true);
+          }
+          onSelectSession(item);
+          navigate(`/chat/${item.id}`);
+        }}>
+        {batchMode ? (
+          <Checkbox
+            className="session-list-item-check"
+            checked={selected}
+            aria-label={`选择会话 ${item.title}`}
+            onClick={(event) => event.stopPropagation()}
+            onChange={() => handleToggleItemSelection(item.id)}
+          />
+        ) : null}
+
+        <span className="session-list-item-title">{item.title}</span>
+
+        {pinned ? (
+          <span className="session-list-item-pin-badge" title="已置顶" aria-label="已置顶">
+            <PushpinFilled />
+          </span>
+        ) : null}
+
+        {!batchMode ? (
+          <div className="session-list-item-actions" onClick={(event) => event.stopPropagation()}>
+            <Tooltip title={pinned ? '取消置顶' : '置顶会话'}>
+              <button
+                type="button"
+                className="session-list-item-pin-btn"
+                aria-label={pinned ? '取消置顶' : '置顶会话'}
+                disabled={pinningId === item.id}
+                onClick={() => void onTogglePin(item)}>
+                {pinned ? <PushpinFilled /> : <PushpinOutlined />}
+              </button>
+            </Tooltip>
+            <Dropdown
+              menu={{
+                items: [
+                  {
+                    label: pinned ? '取消置顶' : '置顶会话',
+                    key: 'pin',
+                    icon: pinned ? <PushpinFilled /> : <PushpinOutlined />,
+                    onClick: ({ domEvent }) => {
+                      domEvent.stopPropagation();
+                      void onTogglePin(item);
+                    }
+                  },
+                  {
+                    label: '重命名',
+                    key: 'rename',
+                    icon: <FormOutlined />,
+                    onClick: ({ domEvent }) => {
+                      domEvent.stopPropagation();
+                      setCurSession(item);
+                      setRenameOpen(true);
+                    }
+                  },
+                  {
+                    label: '删除',
+                    key: 'delete',
+                    danger: true,
+                    icon: <DeleteOutlined />,
+                    onClick: ({ domEvent }) => {
+                      domEvent.stopPropagation();
+                      void onDeleteSession(item.id);
+                    }
+                  }
+                ]
+              }}
+              arrow={false}
+              trigger={['click']}>
+              <div className="session-list-item-ellipsis" aria-label="更多操作">
+                <EllipsisOutlined style={{ fontSize: 16 }} />
+              </div>
+            </Dropdown>
+          </div>
+        ) : null}
+      </li>
+    );
+  };
+
   return (
-    <div className="session-container">
+    <div className={`session-container${batchMode ? ' session-container--batch' : ''}`}>
       <Button
         type="primary"
         icon={<PlusCircleOutlined />}
         shape="round"
         size="large"
         block
+        disabled={batchMode}
         onClick={() => {
           if (narrowLayout) {
             setCollapsed(true);
@@ -235,51 +458,34 @@ export default function SessionBox({
         }}
       />
 
+      <div className="session-toolbar">
+        <span className="session-toolbar__label">{appliedKeyword ? '搜索结果' : '历史会话'}</span>
+        <button
+          type="button"
+          className={`session-toolbar__batch-btn${batchMode ? ' session-toolbar__batch-btn--active' : ''}`}
+          disabled={!batchMode && state.list.length === 0}
+          onClick={toggleBatchMode}>
+          <CheckSquareOutlined />
+          <span>{batchMode ? '退出批量' : '批量管理'}</span>
+        </button>
+      </div>
+
       <ul className="session-list" ref={listRef} onScroll={onListScroll}>
-        {state.list.map((item) => (
-          <li
-            key={item.id}
-            className={`session-list-item ${item.id === sessionId ? 'active' : ''}`}
-            onClick={() => {
-              if (narrowLayout) {
-                setCollapsed(true);
-              }
-              onSelectSession(item);
-              navigate(`/chat/${item.id}`);
-            }}>
-            <span className="session-list-item-title">{item.title}</span>
-            <Dropdown
-              menu={{
-                items: [
-                  {
-                    label: '重命名',
-                    key: 'rename',
-                    icon: <FormOutlined />,
-                    onClick: ({ domEvent }) => {
-                      domEvent.stopPropagation();
-                      setCurSession(item);
-                      setRenameOpen(true);
-                    }
-                  },
-                  {
-                    label: '删除',
-                    key: 'delete',
-                    icon: <DeleteOutlined />,
-                    onClick: ({ domEvent }) => {
-                      domEvent.stopPropagation();
-                      onDeleteSession(item.id);
-                    }
-                  }
-                ]
-              }}
-              arrow={false}
-              trigger={['click']}>
-              <div onClick={(e) => e.stopPropagation()} className="session-list-item-ellipsis">
-                <EllipsisOutlined style={{ marginLeft: 8, fontSize: 16 }} />
-              </div>
-            </Dropdown>
-          </li>
-        ))}
+        {pinnedSessions.length > 0 ? (
+          <>
+            <li className="session-list-group" aria-label="已置顶会话">
+              <PushpinFilled className="session-list-group__icon" />
+              <span>已置顶</span>
+            </li>
+            {pinnedSessions.map(renderSessionItem)}
+            {unpinnedSessions.length > 0 ? (
+              <li className="session-list-group">{appliedKeyword ? '其他匹配' : '全部会话'}</li>
+            ) : null}
+          </>
+        ) : null}
+
+        {unpinnedSessions.map(renderSessionItem)}
+
         {state.loaded && !state.loading && !state.error && appliedKeyword && state.list.length === 0 && (
           <li className="session-list-empty">
             <p>没有找到相关会话</p>
@@ -299,6 +505,36 @@ export default function SessionBox({
           </li>
         )}
       </ul>
+
+      {batchMode ? (
+        <div className="session-batch-bar" role="region" aria-label="批量管理操作条">
+          <div className="session-batch-bar__row">
+            <button
+              type="button"
+              className="session-batch-bar__select-all"
+              disabled={loadedIds.length === 0 || batchDeleting}
+              onClick={handleToggleSelectAll}>
+              {allLoadedSelected ? '取消全选' : '全选当前'}
+            </button>
+            <span className="session-batch-bar__count">已选 {effectiveSelectedIds.length} 项</span>
+          </div>
+          <div className="session-batch-bar__row">
+            <Button size="small" block disabled={batchDeleting} onClick={exitBatchMode}>
+              取消
+            </Button>
+            <Button
+              size="small"
+              type="primary"
+              danger
+              block
+              loading={batchDeleting}
+              disabled={effectiveSelectedIds.length === 0 || batchDeleting}
+              onClick={onBatchDelete}>
+              删除 ({effectiveSelectedIds.length})
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       <RenameModal
         open={renameOpen}
