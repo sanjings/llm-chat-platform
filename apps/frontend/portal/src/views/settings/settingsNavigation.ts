@@ -1,5 +1,18 @@
 export const SETTINGS_PATH = '/settings';
 
+export type SettingsSectionKey = 'general' | 'models' | 'account';
+
+export type SettingsSectionMeta = {
+  key: SettingsSectionKey;
+  label: string;
+};
+
+export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
+  { key: 'general', label: '通用' },
+  { key: 'models', label: '模型与密钥' },
+  { key: 'account', label: '账号与安全' }
+];
+
 export type SettingsLocationState = {
   /** 进入设置前所在的对话路由，返回时原样跳回。 */
   from?: string;
