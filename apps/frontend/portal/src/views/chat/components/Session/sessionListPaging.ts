@@ -1,6 +1,6 @@
-import type { RequestSessionListResponse } from '@/services/swagger/session';
+import type { SessionItem } from '@/services/api/session';
 
-export type SessionItem = RequestSessionListResponse['list'][number];
+export type { SessionItem };
 
 /** 侧栏按需加载：首屏只取有限条数，触底再逐页追加。 */
 export const SESSION_LIST_PAGE_SIZE = 20;

@@ -6,12 +6,12 @@ import ThemeSwitch from '@/components/ThemeSwitch';
 import User from './components/User';
 import ChatWindow from './components/Window';
 import { useAppStore } from '@/store/app';
-import type { RequestSessionListResponse } from '@/services/swagger/session';
+import type { SessionItem } from '@/services/api/session';
 import './index.scss';
 import { MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
 import { useNarrowLayout } from '@/hooks/useNarrowLayout';
 
-type Session = RequestSessionListResponse['list'][number];
+type Session = SessionItem;
 
 const MOBILE_DRAWER_WIDTH = 300;
 const PC_DRAWER_WIDTH = 260;

@@ -11,8 +11,36 @@ export type RewriteMessage = {
   reasoning?: string | null;
 };
 
+export const REGENERATE_EARLIER_CONFIRM_CONTENT = '重新生成该条回复将删除其后的所有对话内容，是否继续？';
+
 export const isPersistedMessageId = (id: unknown): id is number =>
   typeof id === 'number' && Number.isInteger(id) && id > 0;
+
+/** 判断指定助手消息之后是否仍有后续对话消息。 */
+export function hasFollowingMessages<T extends RewriteMessage>(
+  messages: readonly T[],
+  assistantMessageId: number
+): boolean {
+  const idx = messages.findIndex((msg) => msg.role === 'assistant' && msg.id === assistantMessageId);
+  return idx >= 0 && idx < messages.length - 1;
+}
+
+/**
+ * 触发助手消息重新生成：
+ * - 最后一轮回复（无后续消息）直接执行；
+ * - 较早回复（其后仍有消息）先交由二次确认回调，确认后再执行。
+ */
+export function runRegenerateWithConfirm(
+  requiresConfirm: boolean,
+  execute: () => void,
+  confirm: (onConfirm: () => void) => void
+): void {
+  if (!requiresConfirm) {
+    execute();
+    return;
+  }
+  confirm(execute);
+}
 
 export function applyEditUserMessage<T extends RewriteMessage>(
   messages: T[],

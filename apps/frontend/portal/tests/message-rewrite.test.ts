@@ -5,9 +5,12 @@ import {
   applyEditUserMessage,
   applyRegenerateAssistant,
   assignPersistedMessageIds,
+  hasFollowingMessages,
   hasRewritePartialContent,
   isPersistedMessageId,
-  resolveRewriteMessagesAfterStreamEnd
+  REGENERATE_EARLIER_CONFIRM_CONTENT,
+  resolveRewriteMessagesAfterStreamEnd,
+  runRegenerateWithConfirm
 } from '../src/utils/messageRewrite.ts';
 
 const readPortal = (relativePath: string) =>
@@ -126,4 +129,56 @@ test('点击停止时没有可见部分内容，随后到达的增量也不能�
   assert.equal(hasRewritePartialContent(late, 'r4'), true);
   assert.equal(resolveRewriteMessagesAfterStreamEnd(history, late, 'r4', { hadPartialAtStop: false }), history);
   assert.equal(resolveRewriteMessagesAfterStreamEnd(history, late, 'r4', { hadPartialAtStop: true }), late);
+});
+
+test('最后一轮助手回复直接重新生成；较早回复先二次确认再执行', () => {
+  // 最后一轮助手消息（id=13）之后无后续消息，直接执行，不弹确认框
+  assert.equal(hasFollowingMessages(history, 13), false);
+  // 较早助手消息（id=11）之后仍有第二问与第二答，必须二次确认
+  assert.equal(hasFollowingMessages(history, 11), true);
+  // 非助手消息或不存在的消息返回 false
+  assert.equal(hasFollowingMessages(history, 10), false);
+  assert.equal(hasFollowingMessages(history, 999), false);
+
+  assert.equal(REGENERATE_EARLIER_CONFIRM_CONTENT, '重新生成该条回复将删除其后的所有对话内容，是否继续？');
+
+  let directExecutions = 0;
+  let directConfirms = 0;
+  runRegenerateWithConfirm(
+    hasFollowingMessages(history, 13),
+    () => {
+      directExecutions += 1;
+    },
+    (onConfirm) => {
+      directConfirms += 1;
+      onConfirm();
+    }
+  );
+  assert.equal(directExecutions, 1);
+  assert.equal(directConfirms, 0);
+
+  // 较早回复：取消时不执行，确认后才执行
+  let earlierExecutions = 0;
+  let pendingConfirm: (() => void) | null = null;
+  runRegenerateWithConfirm(
+    hasFollowingMessages(history, 11),
+    () => {
+      earlierExecutions += 1;
+    },
+    (onConfirm) => {
+      pendingConfirm = onConfirm;
+    }
+  );
+  assert.equal(earlierExecutions, 0);
+  assert.ok(pendingConfirm);
+  (pendingConfirm as () => void)();
+  assert.equal(earlierExecutions, 1);
+
+  const listSource = readPortal('views/chat/components/Window/Message/index.tsx');
+  const itemSource = readPortal('views/chat/components/Window/Message/Item.tsx');
+  assert.match(listSource, /hasFollowingMessages/);
+  assert.match(listSource, /hasFollowing=/);
+  assert.match(itemSource, /REGENERATE_EARLIER_CONFIRM_CONTENT/);
+  assert.match(itemSource, /runRegenerateWithConfirm/);
+  assert.match(itemSource, /Modal\.confirm/);
 });

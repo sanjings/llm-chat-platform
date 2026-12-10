@@ -1,8 +1,19 @@
-import { IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength
+} from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { PageQueryDto } from 'src/common/pagination/page-query.dto';
 import { SESSION_SEARCH_MAX_LENGTH } from '../utils/session-search';
+
+export const BATCH_DELETE_MAX_SIZE = 100;
 
 export class SessionDto {
   @ApiPropertyOptional()
@@ -27,4 +38,23 @@ export class SessionListQueryDto extends PageQueryDto {
   @MaxLength(SESSION_SEARCH_MAX_LENGTH)
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   q?: string;
+}
+
+export class PinSessionDto {
+  @ApiProperty({ description: 'true 为置顶，false 为取消置顶' })
+  @IsBoolean({ message: 'pinned 必须为布尔值' })
+  pinned: boolean;
+}
+
+export class BatchDeleteSessionsDto {
+  @ApiProperty({
+    type: [String],
+    description: '待批量删除的会话 ID 列表，仅允许删除当前登录用户的会话'
+  })
+  @IsArray({ message: '会话 ID 列表格式不正确' })
+  @ArrayMinSize(1, { message: '请至少选择一个会话' })
+  @ArrayMaxSize(BATCH_DELETE_MAX_SIZE, { message: `单次最多删除 ${BATCH_DELETE_MAX_SIZE} 个会话` })
+  @IsString({ each: true, message: '会话 ID 必须为字符串' })
+  @IsNotEmpty({ each: true, message: '会话 ID 不能为空' })
+  ids: string[];
 }

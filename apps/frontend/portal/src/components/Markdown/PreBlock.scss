@@ -1,30 +1,64 @@
-@use './variables' as *;
-
 .pre-block-wrapper {
-  margin: 1em 0;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin: 12px 0;
   overflow: hidden;
-  background: $dark-bg;
-  border-radius: 12px;
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: 10px;
+
   .pre-header {
+    box-sizing: border-box;
     display: flex;
+    gap: 8px;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 14px;
-    background: $dark-l-bg;
+    height: 36px;
+    padding: 0 12px;
+    background: var(--code-header-bg);
+    border-bottom: 1px solid var(--code-border);
 
     .pre-lang {
-      font-family: 'Fira Code', 'Consolas', monospace;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 12px;
       font-weight: 500;
-      color: $color-w;
+      color: var(--text-secondary);
+      text-transform: lowercase;
+      white-space: nowrap;
     }
+
     .pre-copy-btn {
-      font-size: 14px;
-      color: $color-w;
+      display: inline-flex;
+      flex-shrink: 0;
+      gap: 5px;
+      align-items: center;
+      padding: 3px 8px;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--text-secondary);
       cursor: pointer;
       background-color: transparent;
+      border: 0;
+      border-radius: 6px;
+      transition:
+        color 0.15s ease,
+        background-color 0.15s ease;
+
       &:hover {
-        color: #ffffff;
+        color: var(--app-text);
+        background-color: var(--surface-hover);
+      }
+
+      &--copied {
+        color: var(--success-color);
+
+        &:hover {
+          color: var(--success-color);
+        }
       }
     }
   }
