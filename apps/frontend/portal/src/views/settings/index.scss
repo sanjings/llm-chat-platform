@@ -294,7 +294,7 @@
     font-size: 13.5px;
     font-weight: 500;
     color: var(--app-text);
-    word-break: break-word;
+    overflow-wrap: break-word;
   }
 
   &__model-reason {
@@ -453,7 +453,7 @@
     font-size: 14px;
     font-weight: 600;
     color: var(--app-text);
-    word-break: break-word;
+    overflow-wrap: break-word;
   }
 
   &__account-phone {
