@@ -4,6 +4,7 @@ import MsgItem from './Item';
 import './index.scss';
 import { UpCircleOutlined } from '@ant-design/icons';
 import { isMobile } from '@/utils/env';
+import { hasFollowingMessages, isPersistedMessageId } from '@/utils/messageRewrite';
 
 export interface ChatBoxRef {
   scrollToBottom: () => void;
@@ -90,6 +91,7 @@ const ChatBox = forwardRef<
             msg={m}
             sessionId={sessionId}
             modelId={modelId}
+            hasFollowing={m.role === 'assistant' && isPersistedMessageId(m.id) && hasFollowingMessages(messages, m.id)}
             onSessionUpdated={onSessionUpdated}
           />
         ))}

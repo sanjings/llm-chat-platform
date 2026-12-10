@@ -1,10 +1,15 @@
 import { CheckOutlined, CopyOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
+import { Modal } from 'antd';
 import { memo, useEffect, useRef, useState } from 'react';
 import Markdown from '@/components/Markdown';
 import { ResponseFormatType } from '@/constants/chat';
 import { DRAFT_SESSION_KEY, useChatStore, type Message } from '@/store/chat';
 import { copyTextToClipboard } from '@/utils/codeBlock';
-import { isPersistedMessageId } from '@/utils/messageRewrite';
+import {
+  isPersistedMessageId,
+  REGENERATE_EARLIER_CONFIRM_CONTENT,
+  runRegenerateWithConfirm
+} from '@/utils/messageRewrite';
 import { isQuotaExhaustedNotice } from '@/utils/quotaExhausted';
 import './item.scss';
 
@@ -25,11 +30,13 @@ const MsgItem = ({
   msg,
   sessionId,
   modelId,
+  hasFollowing = false,
   onSessionUpdated
 }: {
   msg: Message;
   sessionId: string | null;
   modelId?: string;
+  hasFollowing?: boolean;
   onSessionUpdated?: () => void;
 }) => {
   const isUser = msg.role === 'user';
@@ -90,6 +97,27 @@ const MsgItem = ({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleRegenerateClick = () => {
+    if (!sessionId || !isPersistedMessageId(msg.id) || busy) return;
+    runRegenerateWithConfirm(
+      hasFollowing,
+      () => {
+        void regenerate();
+      },
+      (onConfirm) => {
+        Modal.confirm({
+          title: '确认重新生成？',
+          content: REGENERATE_EARLIER_CONFIRM_CONTENT,
+          icon: null,
+          okText: '继续',
+          okType: 'danger',
+          cancelText: '取消',
+          onOk: () => onConfirm()
+        });
+      }
+    );
   };
 
   const handleCopyAssistant = async () => {
@@ -187,7 +215,7 @@ const MsgItem = ({
                   type="button"
                   className="message-item__action"
                   aria-label="重新生成"
-                  onClick={() => void regenerate()}>
+                  onClick={handleRegenerateClick}>
                   <ReloadOutlined />
                   <span>重新生成</span>
                 </button>
