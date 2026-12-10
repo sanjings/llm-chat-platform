@@ -2,7 +2,6 @@ import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
-import 'highlight.js/styles/atom-one-dark.css';
 import './index.scss';
 import PreBlock from './PreBlock';
 

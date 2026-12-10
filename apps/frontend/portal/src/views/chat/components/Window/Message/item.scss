@@ -1,15 +1,21 @@
 .message-item {
+  box-sizing: border-box;
+  min-width: 0;
   max-width: 100%;
   margin-block: 10px;
-  font-size: 16px;
+  font-size: 15px;
   line-height: 1.75;
   color: var(--app-text);
-  word-break: break-all;
+  overflow-wrap: break-word;
   border-radius: 12px;
 
   &--user {
     padding: 10px 15px;
     background-color: var(--msg-user-bg);
+  }
+
+  &--assistant {
+    width: 100%;
   }
 
   .message-reasoning {
@@ -32,10 +38,6 @@
     white-space: pre-wrap;
   }
 
-  // &--assistant {
-  // background-color: var(--msg-assistant-bg);
-  // }
-
   &--failure {
     color: var(--ant-color-warning, #d48806);
   }
@@ -45,13 +47,20 @@
   }
 
   &__status {
-    margin-bottom: 6px;
     font-size: 13px;
     line-height: 1.4;
     color: var(--text-secondary);
   }
 
+  &__generating-bar {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    margin-top: 8px;
+  }
+
   &__editor {
+    box-sizing: border-box;
     display: block;
     width: 100%;
     min-width: 220px;
@@ -70,22 +79,42 @@
 
   &__actions {
     display: flex;
-    gap: 12px;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
     justify-content: flex-end;
     margin-top: 6px;
+
+    &--assistant {
+      justify-content: flex-start;
+      opacity: 0.72;
+      transition: opacity 0.15s ease;
+    }
+  }
+
+  &:hover &__actions--assistant {
+    opacity: 1;
   }
 
   &__action {
-    padding: 0;
-    font-size: 13px;
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+    padding: 4px 8px;
+    font-size: 12.5px;
     line-height: 1.4;
     color: var(--text-secondary);
     cursor: pointer;
     background: none;
     border: 0;
+    border-radius: 6px;
+    transition:
+      color 0.15s ease,
+      background-color 0.15s ease;
 
     &:hover:not(:disabled) {
       color: var(--app-text);
+      background: var(--surface-hover);
     }
 
     &:disabled {
@@ -94,7 +123,26 @@
     }
 
     &--primary {
-      color: var(--app-text);
+      color: var(--accent-color);
+    }
+
+    &--copied {
+      color: var(--success-color);
+
+      &:hover:not(:disabled) {
+        color: var(--success-color);
+      }
+    }
+
+    &--stop {
+      color: var(--text-secondary);
+      border: 1px solid var(--border-subtle);
+
+      &:hover:not(:disabled) {
+        color: var(--danger-color);
+        background: var(--danger-soft);
+        border-color: var(--danger-border);
+      }
     }
   }
 
@@ -102,5 +150,13 @@
   &--generating {
     outline: 1px dashed var(--border-subtle, rgba(0, 0, 0, 0.2));
     outline-offset: 4px;
+  }
+}
+
+@media (max-width: 768px), (hover: none) {
+  .message-item {
+    &__actions--assistant {
+      opacity: 1;
+    }
   }
 }

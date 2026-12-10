@@ -1,11 +1,14 @@
-import type { Message } from '@/store/chat';
-import { memo, useEffect, useState } from 'react';
+import { CheckOutlined, CopyOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
+import { memo, useEffect, useRef, useState } from 'react';
 import Markdown from '@/components/Markdown';
-import { isQuotaExhaustedNotice } from '@/utils/quotaExhausted';
-import { isPersistedMessageId } from '@/utils/messageRewrite';
-import { DRAFT_SESSION_KEY, useChatStore } from '@/store/chat';
 import { ResponseFormatType } from '@/constants/chat';
+import { DRAFT_SESSION_KEY, useChatStore, type Message } from '@/store/chat';
+import { copyTextToClipboard } from '@/utils/codeBlock';
+import { isPersistedMessageId } from '@/utils/messageRewrite';
+import { isQuotaExhaustedNotice } from '@/utils/quotaExhausted';
 import './item.scss';
+
+const COPY_FEEDBACK_MS = 1600;
 
 const ReasoningBlock = ({ text }: { text: string }) => {
   const [expanded, setExpanded] = useState(true);
@@ -33,24 +36,34 @@ const MsgItem = ({
   const sessionKey = sessionId ?? DRAFT_SESSION_KEY;
   const stream = useChatStore((state) => state.streamBySession[sessionKey]);
   const sendMessage = useChatStore((state) => state.sendMessage);
+  const stopSessionStream = useChatStore((state) => state.stopSessionStream);
   const streaming = stream?.status === 'streaming';
   const generating = streaming && Boolean(msg.requestId) && msg.requestId === stream?.requestId;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(msg.content || '');
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!editing) setDraft(msg.content || '');
-  }, [msg.content, editing]);
-
-  useEffect(() => {
-    if (streaming || generating) setEditing(false);
-  }, [streaming, generating]);
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const failureNotice = !isUser && isQuotaExhaustedNotice(msg.content);
   const canRewrite = Boolean(sessionId) && isPersistedMessageId(msg.id) && !streaming && !busy;
   const canEdit = isUser && canRewrite;
   const canRegenerate = !isUser && canRewrite && !generating;
+  const canCopyAssistant = !isUser && !generating && Boolean(msg.content?.trim());
+  const isEditing = editing && !streaming && !generating;
+
+  const startEdit = () => {
+    setDraft(msg.content || '');
+    setEditing(true);
+  };
 
   const confirmEdit = async () => {
     if (!sessionId || !isPersistedMessageId(msg.id) || !draft.trim() || busy) return;
@@ -79,11 +92,26 @@ const MsgItem = ({
     }
   };
 
+  const handleCopyAssistant = async () => {
+    const content = msg.content?.trim();
+    if (!content) return;
+    const ok = await copyTextToClipboard(content);
+    if (!ok) return;
+    setCopied(true);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopied(false);
+      copyTimerRef.current = null;
+    }, COPY_FEEDBACK_MS);
+  };
+
   const className = [
     'message-item',
     isUser ? 'message-item--user' : 'message-item--assistant',
     failureNotice ? 'message-item--failure' : '',
-    editing ? 'message-item--editing' : '',
+    isEditing ? 'message-item--editing' : '',
     generating ? 'message-item--generating' : ''
   ]
     .filter(Boolean)
@@ -91,7 +119,7 @@ const MsgItem = ({
 
   return (
     <div className={className} style={{ alignSelf: isUser ? 'flex-end' : 'flex-start' }}>
-      {editing ? (
+      {isEditing ? (
         <>
           <div className="message-item__status">编辑中</div>
           <textarea
@@ -119,23 +147,51 @@ const MsgItem = ({
             <>
               {msg.reasoning ? <ReasoningBlock text={msg.reasoning} /> : null}
               {msg.content ? <Markdown>{msg.content}</Markdown> : null}
-              {generating ? <div className="message-item__status">正在生成…</div> : null}
+              {generating ? (
+                <div className="message-item__generating-bar">
+                  <span className="message-item__status">正在生成…</span>
+                  <button
+                    type="button"
+                    className="message-item__action message-item__action--stop"
+                    onClick={() => stopSessionStream(sessionId)}>
+                    <StopOutlined />
+                    <span>停止生成</span>
+                  </button>
+                </div>
+              ) : null}
             </>
           ) : (
             <div className="message-item__body">{msg.content}</div>
           )}
           {canEdit ? (
             <div className="message-item__actions">
-              <button type="button" className="message-item__action" onClick={() => setEditing(true)}>
+              <button type="button" className="message-item__action" onClick={startEdit}>
                 编辑
               </button>
             </div>
           ) : null}
-          {canRegenerate ? (
-            <div className="message-item__actions">
-              <button type="button" className="message-item__action" onClick={() => void regenerate()}>
-                重新生成
-              </button>
+          {!isUser && !generating && (canCopyAssistant || canRegenerate) ? (
+            <div className="message-item__actions message-item__actions--assistant">
+              {canCopyAssistant ? (
+                <button
+                  type="button"
+                  className={`message-item__action${copied ? ' message-item__action--copied' : ''}`}
+                  aria-label={copied ? '已复制回复' : '复制回复'}
+                  onClick={() => void handleCopyAssistant()}>
+                  {copied ? <CheckOutlined /> : <CopyOutlined />}
+                  <span>{copied ? '已复制' : '复制'}</span>
+                </button>
+              ) : null}
+              {canRegenerate ? (
+                <button
+                  type="button"
+                  className="message-item__action"
+                  aria-label="重新生成"
+                  onClick={() => void regenerate()}>
+                  <ReloadOutlined />
+                  <span>重新生成</span>
+                </button>
+              ) : null}
             </div>
           ) : null}
         </>
