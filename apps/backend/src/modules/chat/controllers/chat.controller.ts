@@ -8,6 +8,7 @@ import {
   type ChatStreamErrorCode
 } from '../utils/chat-stream-events';
 import { appendQuotaNotice, QUOTA_EXHAUSTED_CODE, sessionIdOf } from '../utils/quota-exhausted';
+import { formatSafeUpstreamErrorForLog } from '../utils/upstream-error-log';
 import { ChatDto, ChatModelListDto, ChatStreamCancelDto } from '../dtos/chat.dto';
 import { type Response } from 'express';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
@@ -71,7 +72,7 @@ export class ChatController {
       // 参数/权限类异常保持 Nest 原有响应；上游超时、连不上、额度用尽等在这里给出明确 JSON 错误。
       if (error instanceof HttpException) throw error;
       const failure = classifyStreamError(error);
-      this.logger.error('发起 AI 流式请求失败', error as Error);
+      this.logger.error(`发起 AI 流式请求失败 ${formatSafeUpstreamErrorForLog(error)}`);
       const sessionId = sessionIdOf(error);
       if (sessionId) res.setHeader('session-id', sessionId);
       const rejectedSource = (error as { keySource?: string }).keySource;

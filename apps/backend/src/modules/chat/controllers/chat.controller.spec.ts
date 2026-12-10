@@ -408,6 +408,48 @@ describe('chat stream failure and interruption', () => {
     expect(saveAssistantMsg).not.toHaveBeenCalled();
     expect(response.writableEnded).toBe(true);
   });
+
+  it('redacts Authorization Bearer token and sensitive URL query params from error logs on upstream 401', async () => {
+    const { controller, chatService, response } = setup();
+    const loggerSpy = jest
+      .spyOn((controller as unknown as { logger: { error: (...args: unknown[]) => void } }).logger, 'error')
+      .mockImplementation(() => undefined);
+    const syntheticToken = 'sk-synth-bearer-token-do-not-log';
+    const syntheticQuerySecret = 'sk-query-secret-do-not-log';
+
+    chatService.chatStream.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 401'), {
+        code: 'ERR_BAD_REQUEST',
+        sessionId: 'session-1',
+        keySource: 'user',
+        upstreamStatus: 401,
+        response: { status: 401 },
+        config: {
+          url: `https://api.deepseek.com/v1/chat/completions?api_key=${syntheticQuerySecret}&debug=1`,
+          headers: {
+            Authorization: `Bearer ${syntheticToken}`
+          }
+        }
+      })
+    );
+
+    await start(controller, response);
+
+    expect(loggerSpy).toHaveBeenCalledTimes(1);
+    const loggedArgs = loggerSpy.mock.calls[0];
+    const serialized = loggedArgs.map((arg) => (typeof arg === 'string' ? arg : JSON.stringify(arg))).join(' ');
+
+    expect(serialized).toContain('status=401');
+    expect(serialized).toContain('code=ERR_BAD_REQUEST');
+    expect(serialized).toContain('url=https://api.deepseek.com/v1/chat/completions');
+    expect(serialized).toContain('Request failed with status code 401');
+    expect(serialized).not.toContain(syntheticToken);
+    expect(serialized).not.toContain(syntheticQuerySecret);
+    expect(serialized).not.toContain('Authorization');
+    expect(serialized).not.toContain('api_key');
+
+    loggerSpy.mockRestore();
+  });
 });
 
 describe('chat stream rewrite persistence', () => {
