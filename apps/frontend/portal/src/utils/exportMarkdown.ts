@@ -8,6 +8,56 @@ export type ExportableMessage = {
 const DEFAULT_EXPORT_TITLE = '未命名对话';
 const DEFAULT_FILENAME_BASE = '对话记录';
 const MAX_FILENAME_BASE_LENGTH = 80;
+export const DEFAULT_MAX_EXPORT_PAGES = 50;
+export const EXPORT_HISTORY_LOAD_ERROR_MESSAGE = '加载完整历史失败，请稍后重试';
+export const EXPORT_HISTORY_INCOMPLETE_ERROR_MESSAGE = '加载完整历史失败：会话记录超出单次导出页数上限，请稍后重试';
+
+export class ExportHistoryError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ExportHistoryError';
+  }
+}
+
+export type SessionMessagesPageResult = {
+  ok: boolean;
+  list: ExportableMessage[];
+  hasMore: boolean;
+  nextCursor?: string | null;
+};
+
+/**
+ * 分页拉取完整会话历史并按时间正序合并。
+ * 任一页失败、游标缺失或达到分页上限但仍有下一页时直接抛错中断导出，禁止静默降级。
+ */
+export const loadCompleteExportMessages = async (
+  fetchPage: (cursor?: string) => Promise<SessionMessagesPageResult>,
+  maxPages = DEFAULT_MAX_EXPORT_PAGES
+): Promise<ExportableMessage[]> => {
+  let cursor: string | undefined;
+  let collected: ExportableMessage[] = [];
+  for (let page = 0; page < maxPages; page += 1) {
+    let result: SessionMessagesPageResult;
+    try {
+      result = await fetchPage(cursor);
+    } catch {
+      throw new ExportHistoryError(EXPORT_HISTORY_LOAD_ERROR_MESSAGE);
+    }
+    if (!result.ok) {
+      throw new ExportHistoryError(EXPORT_HISTORY_LOAD_ERROR_MESSAGE);
+    }
+    collected = [...result.list, ...collected];
+    if (!result.hasMore) {
+      return collected;
+    }
+    const nextCursor = typeof result.nextCursor === 'string' ? result.nextCursor.trim() : '';
+    if (!nextCursor) {
+      throw new ExportHistoryError(EXPORT_HISTORY_LOAD_ERROR_MESSAGE);
+    }
+    cursor = nextCursor;
+  }
+  throw new ExportHistoryError(EXPORT_HISTORY_INCOMPLETE_ERROR_MESSAGE);
+};
 
 /** 是否存在至少一条可导出的对话内容（用户或助手的非空正文/思考）。 */
 export const hasExportableMessages = (messages: readonly ExportableMessage[]): boolean =>

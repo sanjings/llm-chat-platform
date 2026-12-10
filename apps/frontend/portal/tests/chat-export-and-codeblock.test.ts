@@ -2,7 +2,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { extractCodeLanguage } from '../src/utils/codeBlock.ts';
-import { formatSessionMarkdown, hasExportableMessages, sanitizeExportFilename } from '../src/utils/exportMarkdown.ts';
+import {
+  EXPORT_HISTORY_INCOMPLETE_ERROR_MESSAGE,
+  EXPORT_HISTORY_LOAD_ERROR_MESSAGE,
+  ExportHistoryError,
+  formatSessionMarkdown,
+  hasExportableMessages,
+  loadCompleteExportMessages,
+  sanitizeExportFilename
+} from '../src/utils/exportMarkdown.ts';
 
 const readSource = (relativePath: string) =>
   readFileSync(new URL(`../../src/${relativePath}`, import.meta.url), 'utf8');
@@ -53,6 +61,79 @@ test('代码块语言解析兼容带符号语言名，缺失时回退 text', () 
   assert.equal(extractCodeLanguage('language-c#'), 'c#');
   assert.equal(extractCodeLanguage('hljs'), 'text');
   assert.equal(extractCodeLanguage(undefined), 'text');
+});
+
+test('多页历史正常拉全后按时间正序导出', async () => {
+  const cursors: Array<string | undefined> = [];
+  const messages = await loadCompleteExportMessages(async (cursor) => {
+    cursors.push(cursor);
+    if (!cursor) {
+      return {
+        ok: true,
+        list: [
+          { role: 'user', content: '第二问' },
+          { role: 'assistant', content: '第二答' }
+        ],
+        hasMore: true,
+        nextCursor: 'cursor-1'
+      };
+    }
+    return {
+      ok: true,
+      list: [
+        { role: 'user', content: '第一问' },
+        { role: 'assistant', content: '第一答' }
+      ],
+      hasMore: false,
+      nextCursor: null
+    };
+  }, 5);
+
+  assert.deepEqual(cursors, [undefined, 'cursor-1']);
+  assert.deepEqual(
+    messages.map((item) => item.content),
+    ['第一问', '第一答', '第二问', '第二答']
+  );
+});
+
+test('导出拉取历史遇到接口失败、网络异常或未拉全达到分页上限时直接中断，不静默降级', async () => {
+  await assert.rejects(
+    () =>
+      loadCompleteExportMessages(async (cursor) => {
+        if (!cursor) {
+          return { ok: true, list: [{ role: 'user', content: '最新页' }], hasMore: true, nextCursor: 'c2' };
+        }
+        return { ok: false, list: [], hasMore: false };
+      }, 5),
+    (error: unknown) => error instanceof ExportHistoryError && error.message === EXPORT_HISTORY_LOAD_ERROR_MESSAGE
+  );
+
+  await assert.rejects(
+    () =>
+      loadCompleteExportMessages(async () => {
+        throw new Error('network error');
+      }, 5),
+    (error: unknown) => error instanceof ExportHistoryError && error.message === EXPORT_HISTORY_LOAD_ERROR_MESSAGE
+  );
+
+  await assert.rejects(
+    () =>
+      loadCompleteExportMessages(
+        async (cursor) => ({
+          ok: true,
+          list: [{ role: 'user', content: `page-${cursor || '0'}` }],
+          hasMore: true,
+          nextCursor: `next-${cursor || '0'}`
+        }),
+        2
+      ),
+    (error: unknown) => error instanceof ExportHistoryError && error.message === EXPORT_HISTORY_INCOMPLETE_ERROR_MESSAGE
+  );
+
+  const windowTsx = readSource('views/chat/components/Window/index.tsx');
+  assert.match(windowTsx, /loadCompleteExportMessages/);
+  assert.match(windowTsx, /EXPORT_HISTORY_LOAD_ERROR_MESSAGE/);
+  assert.doesNotMatch(windowTsx, /return \[\.\.\.fallback\]/);
 });
 
 test('对话顶栏导出、助手操作栏与代码块滚动/主题样式满足约定', () => {

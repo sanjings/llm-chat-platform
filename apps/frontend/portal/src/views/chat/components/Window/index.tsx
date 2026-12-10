@@ -8,9 +8,13 @@ import { ApiResponseCode } from '@/services/request';
 import { requestSessionMessagesSessionId } from '@/services/swagger/session';
 import { DRAFT_SESSION_KEY, useChatStore, type Message } from '@/store/chat';
 import {
+  DEFAULT_MAX_EXPORT_PAGES,
   downloadMarkdownFile,
+  EXPORT_HISTORY_LOAD_ERROR_MESSAGE,
+  ExportHistoryError,
   formatSessionMarkdown,
   hasExportableMessages,
+  loadCompleteExportMessages,
   sanitizeExportFilename,
   type ExportableMessage
 } from '@/utils/exportMarkdown';
@@ -21,7 +25,6 @@ import './index.scss';
 
 const EMPTY_MESSAGES: Message[] = [];
 const EXPORT_PAGE_SIZE = '100';
-const MAX_EXPORT_PAGES = 50;
 
 interface ChatViewProps {
   curSession: SessionItem | null;
@@ -29,41 +32,32 @@ interface ChatViewProps {
   onSessionUpdated: () => void;
 }
 
-const fetchCompleteSessionMessages = async (
-  sessionId: string,
-  fallback: readonly Message[]
-): Promise<ExportableMessage[]> => {
-  try {
-    let cursor: string | undefined;
-    let collected: ExportableMessage[] = [];
-    for (let page = 0; page < MAX_EXPORT_PAGES; page += 1) {
-      const res = await requestSessionMessagesSessionId({
-        sessionId,
-        pageSize: EXPORT_PAGE_SIZE,
-        ...(cursor ? { cursor } : {})
-      });
-      if (res.code !== ApiResponseCode.SUCCESS) {
-        return [...fallback];
-      }
-      const batch = (res.data.list || []).map((item) => {
-        const reasoning = (item as { reasoning?: string | null }).reasoning;
-        return {
-          role: item.role,
-          content: item.content,
-          createTime: item.createTime,
-          ...(typeof reasoning === 'string' && reasoning ? { reasoning } : {})
-        };
-      });
-      collected = [...batch, ...collected];
-      const nextCursor = typeof res.data.nextCursor === 'string' ? res.data.nextCursor : '';
-      if (!res.data.hasMore || !nextCursor) break;
-      cursor = nextCursor;
+const fetchCompleteSessionMessages = (sessionId: string): Promise<ExportableMessage[]> =>
+  loadCompleteExportMessages(async (cursor) => {
+    const res = await requestSessionMessagesSessionId({
+      sessionId,
+      pageSize: EXPORT_PAGE_SIZE,
+      ...(cursor ? { cursor } : {})
+    });
+    if (res.code !== ApiResponseCode.SUCCESS) {
+      return { ok: false, list: [], hasMore: false };
     }
-    return collected.length >= fallback.length ? collected : [...fallback];
-  } catch {
-    return [...fallback];
-  }
-};
+    const list = (res.data.list || []).map((item) => {
+      const reasoning = (item as { reasoning?: string | null }).reasoning;
+      return {
+        role: item.role,
+        content: item.content,
+        createTime: item.createTime,
+        ...(typeof reasoning === 'string' && reasoning ? { reasoning } : {})
+      };
+    });
+    return {
+      ok: true,
+      list,
+      hasMore: Boolean(res.data.hasMore),
+      nextCursor: typeof res.data.nextCursor === 'string' ? res.data.nextCursor : null
+    };
+  }, DEFAULT_MAX_EXPORT_PAGES);
 
 export default function ChatWindow({ curSession, onSessionCreated, onSessionUpdated }: ChatViewProps) {
   const narrowLayout = useNarrowLayout();
@@ -110,7 +104,7 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
     if (!canExport || exporting) return;
     setExporting(true);
     try {
-      const exportMessages = sessionId ? await fetchCompleteSessionMessages(sessionId, messages) : messages;
+      const exportMessages = sessionId ? await fetchCompleteSessionMessages(sessionId) : messages;
       if (!hasExportableMessages(exportMessages)) {
         message.warning('当前暂无可导出的对话内容');
         return;
@@ -119,8 +113,8 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
       const filename = sanitizeExportFilename(curSession?.title);
       downloadMarkdownFile(filename, markdown);
       message.success('已导出 Markdown');
-    } catch {
-      message.error('导出失败，请稍后重试');
+    } catch (error) {
+      message.error(error instanceof ExportHistoryError ? error.message : EXPORT_HISTORY_LOAD_ERROR_MESSAGE);
     } finally {
       setExporting(false);
     }
