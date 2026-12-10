@@ -31,12 +31,15 @@ import {
 } from './sessionListPaging';
 import {
   areAllLoadedSelected,
+  BATCH_DELETE_LIMIT_MESSAGE,
+  BATCH_DELETE_MAX_SELECTION,
+  BATCH_DELETE_SELECT_ALL_TRUNCATED_MESSAGE,
   includesActiveSession,
   isSessionPinned,
   pruneSelectedSessionIds,
   splitPinnedSessions,
-  toggleSelectAllLoaded,
-  toggleSessionSelection
+  toggleSelectAllLoadedWithLimit,
+  toggleSessionSelectionWithLimit
 } from './sessionManagement';
 import { normalizeSessionSearchKeyword, SESSION_SEARCH_DEBOUNCE_MS, SESSION_SEARCH_MAX_LENGTH } from './sessionSearch';
 import './index.scss';
@@ -226,11 +229,22 @@ export default function SessionBox({
   };
 
   const handleToggleItemSelection = (id: string) => {
-    setSelectedIds((prev) => toggleSessionSelection(pruneSelectedSessionIds(prev, loadedIds), id));
+    const current = pruneSelectedSessionIds(selectedIds, loadedIds, BATCH_DELETE_MAX_SELECTION);
+    const result = toggleSessionSelectionWithLimit(current, id, BATCH_DELETE_MAX_SELECTION);
+    if (result.limitReached) {
+      message.warning(BATCH_DELETE_LIMIT_MESSAGE);
+      return;
+    }
+    setSelectedIds(result.selectedIds);
   };
 
   const handleToggleSelectAll = () => {
-    setSelectedIds((prev) => toggleSelectAllLoaded(pruneSelectedSessionIds(prev, loadedIds), loadedIds));
+    const current = pruneSelectedSessionIds(selectedIds, loadedIds, BATCH_DELETE_MAX_SELECTION);
+    const result = toggleSelectAllLoadedWithLimit(current, loadedIds, BATCH_DELETE_MAX_SELECTION);
+    setSelectedIds(result.selectedIds);
+    if (result.truncated) {
+      message.info(BATCH_DELETE_SELECT_ALL_TRUNCATED_MESSAGE);
+    }
   };
 
   const onTogglePin = async (item: SessionItem) => {
@@ -282,6 +296,10 @@ export default function SessionBox({
   const onBatchDelete = () => {
     const ids = effectiveSelectedIds;
     if (!ids.length || batchDeleting) return;
+    if (ids.length > BATCH_DELETE_MAX_SELECTION) {
+      message.warning(BATCH_DELETE_LIMIT_MESSAGE);
+      return;
+    }
     const containsActive = includesActiveSession(ids, sessionId);
     Modal.confirm({
       title: `确认删除选中的 ${ids.length} 个会话？`,

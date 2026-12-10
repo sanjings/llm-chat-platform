@@ -3,12 +3,17 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   areAllLoadedSelected,
+  BATCH_DELETE_LIMIT_MESSAGE,
+  BATCH_DELETE_MAX_SELECTION,
+  BATCH_DELETE_SELECT_ALL_TRUNCATED_MESSAGE,
   includesActiveSession,
   isSessionPinned,
   pruneSelectedSessionIds,
   splitPinnedSessions,
   toggleSelectAllLoaded,
-  toggleSessionSelection
+  toggleSelectAllLoadedWithLimit,
+  toggleSessionSelection,
+  toggleSessionSelectionWithLimit
 } from '../src/views/chat/components/Session/sessionManagement.ts';
 
 const readPortal = (relativePath: string) =>
@@ -72,6 +77,42 @@ test('列表刷新后裁剪失效勾选，并准确判断是否包含当前打�
   assert.equal(includesActiveSession(['s1', 's2'], null), false);
 });
 
+test('批量清理选集对齐后端 100 条上限：达上限禁止继续勾选，全选超限时截断至前 100 条', () => {
+  assert.equal(BATCH_DELETE_MAX_SELECTION, 100);
+  assert.equal(BATCH_DELETE_LIMIT_MESSAGE, '单次最多清理 100 条');
+  assert.match(BATCH_DELETE_SELECT_ALL_TRUNCATED_MESSAGE, /100 条/);
+
+  const manyIds = Array.from({ length: 120 }, (_, index) => `s${index + 1}`);
+  const firstHundred = manyIds.slice(0, 100);
+
+  // 已选满 100 条时继续勾选第 101 条：禁止增加并标记 limitReached
+  const blocked = toggleSessionSelectionWithLimit(firstHundred, 's101');
+  assert.equal(blocked.limitReached, true);
+  assert.equal(blocked.selectedIds.length, 100);
+  assert.equal(blocked.selectedIds.includes('s101'), false);
+
+  // 已选满 100 条时取消单项仍正常允许
+  const unchecked = toggleSessionSelectionWithLimit(firstHundred, 's1');
+  assert.equal(unchecked.limitReached, false);
+  assert.equal(unchecked.selectedIds.length, 99);
+  assert.equal(unchecked.selectedIds.includes('s1'), false);
+
+  // 已加载超过 100 条时点击全选当前：只选中前 100 条并返回 truncated=true
+  const selectAll = toggleSelectAllLoadedWithLimit([], manyIds);
+  assert.equal(selectAll.truncated, true);
+  assert.equal(selectAll.selectedIds.length, 100);
+  assert.deepEqual(selectAll.selectedIds, firstHundred);
+  assert.equal(areAllLoadedSelected(selectAll.selectedIds, manyIds), true);
+
+  // 已选前 100 条后再点击全选按钮：取消全选
+  const cleared = toggleSelectAllLoadedWithLimit(selectAll.selectedIds, manyIds);
+  assert.equal(cleared.truncated, false);
+  assert.deepEqual(cleared.selectedIds, []);
+
+  // prune 也会兜底保证不超过 100 条
+  assert.equal(pruneSelectedSessionIds(manyIds, manyIds).length, 100);
+});
+
 test('侧栏与后端均按约定接入会话置顶、批量清理与归属权校验', () => {
   const sidebar = readPortal('views/chat/components/Session/index.tsx');
   const api = readPortal('services/api/session.ts');
@@ -89,6 +130,11 @@ test('侧栏与后端均按约定接入会话置顶、批量清理与归属权�
   assert.match(sidebar, /requestSessionPin/);
   assert.match(sidebar, /requestBatchDeleteSessions/);
   assert.match(sidebar, /onCreateSession\(\)/);
+  assert.match(sidebar, /BATCH_DELETE_MAX_SELECTION/);
+  assert.match(sidebar, /BATCH_DELETE_LIMIT_MESSAGE/);
+  assert.match(sidebar, /BATCH_DELETE_SELECT_ALL_TRUNCATED_MESSAGE/);
+  assert.match(sidebar, /toggleSessionSelectionWithLimit/);
+  assert.match(sidebar, /toggleSelectAllLoadedWithLimit/);
   assert.match(sidebar, /navigate\('\/chat', \{ replace: true \}\)/);
 
   // 前端 API 与后端路由保持一致
