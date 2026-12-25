@@ -205,8 +205,12 @@ describe('change password', () => {
 
     const short = 'abcdef';
     const long = 'p'.repeat(32);
-    await expect(service.changePassword(user.id, body({ newPassword: short, confirmNewPassword: short }))).resolves.toBeUndefined();
-    await expect(service.changePassword(user.id, body({ newPassword: long, confirmNewPassword: long }))).resolves.toBeUndefined();
+    await expect(
+      service.changePassword(user.id, body({ newPassword: short, confirmNewPassword: short }))
+    ).resolves.toBeUndefined();
+    await expect(
+      service.changePassword(user.id, body({ newPassword: long, confirmNewPassword: long }))
+    ).resolves.toBeUndefined();
     expect(updatePasswordHash).toHaveBeenCalledTimes(2);
   });
 
