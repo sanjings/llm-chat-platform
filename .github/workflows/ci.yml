@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: CI (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [20, 22]
+    env:
+      CI: "true"
+      NODE_ENV: test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.32.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check
+        run: pnpm run tsc
+
+      - name: Lint
+        run: pnpm exec eslint .
+
+      - name: Stylelint
+        run: pnpm --filter @llm-chat-platform/portal exec stylelint "**/*.{html,css,scss,less}"
+
+      - name: Portal tests
+        run: pnpm --filter @llm-chat-platform/portal test
+
+      - name: Backend tests
+        run: pnpm --filter @llm-chat-platform/backend test
+
+      - name: Build
+        run: pnpm run build
