@@ -3,6 +3,7 @@ import { Button, Skeleton, Tooltip, Typography, message } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_MODEL_ID, ResponseFormatType } from '@/constants/chat';
 import { useNarrowLayout } from '@/hooks/useNarrowLayout';
+import { useAppStore, selectResolvedTheme } from '@/store/app';
 import type { SessionItem } from '@/services/api/session';
 import { ApiResponseCode } from '@/services/request';
 import { requestSessionMessagesSessionId } from '@/services/swagger/session';
@@ -61,6 +62,7 @@ const fetchCompleteSessionMessages = (sessionId: string): Promise<ExportableMess
 
 export default function ChatWindow({ curSession, onSessionCreated, onSessionUpdated }: ChatViewProps) {
   const narrowLayout = useNarrowLayout();
+  const resolvedTheme = useAppStore(selectResolvedTheme);
   const [curModel, setCurModel] = useState<string>(DEFAULT_MODEL_ID);
   const [exporting, setExporting] = useState(false);
   const sessionId = curSession?.id ?? null;
@@ -159,9 +161,18 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
         )}
         <div>
           {centeredLayout ? (
-            <Typography.Title level={3} className="chat-window-empty-title">
-              使用 {curSession?.llmModelId?.trim() || curModel} 开始对话
-            </Typography.Title>
+            <>
+              <img
+                src={resolvedTheme === 'dark' ? '/vento-dark-192x192.png' : '/vento-light-192x192.png'}
+                alt="Vento"
+                width={64}
+                height={64}
+                style={{ display: 'block', margin: '0 auto 12px' }}
+              />
+              <Typography.Title level={3} className="chat-window-empty-title">
+                使用 {curSession?.llmModelId?.trim() || curModel} 开始对话
+              </Typography.Title>
+            </>
           ) : null}
           <Prompt
             sessionId={sessionId}
