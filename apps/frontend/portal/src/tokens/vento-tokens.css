@@ -1,0 +1,41 @@
+/* Vento Design System Tokens — Light & Dark Mode */
+
+:root,
+[data-theme='light'] {
+  --vento-brand: #2e64c7;
+  --vento-brand-hover: #3b7be0;
+  --vento-brand-active: #224fa6;
+  --vento-brand-soft: rgba(46, 100, 199, 0.1);
+  --vento-brand-gradient: linear-gradient(135deg, #2846a6 0%, #4598e6 55%, #7bc8ff 100%);
+  --vento-bg-page: #faf9f7;
+  --vento-bg-surface: #ffffff;
+  --vento-bg-elevated: rgba(255, 255, 255, 0.82);
+  --vento-bg-subtle: #f2f1ee;
+  --vento-border-subtle: rgba(17, 19, 24, 0.08);
+  --vento-border-strong: rgba(17, 19, 24, 0.14);
+  --vento-text-primary: #111318;
+  --vento-text-secondary: #525866;
+  --vento-text-muted: #868c98;
+  --vento-glass-blur: blur(16px);
+  --vento-radius-sm: 8px;
+  --vento-radius-md: 12px;
+  --vento-radius-lg: 18px;
+  --vento-radius-pill: 9999px;
+}
+
+[data-theme='dark'] {
+  --vento-brand: #4c96f0;
+  --vento-brand-hover: #67aaff;
+  --vento-brand-active: #377ed6;
+  --vento-brand-soft: rgba(76, 150, 240, 0.16);
+  --vento-brand-gradient: linear-gradient(135deg, #3157c8 0%, #4c96f0 55%, #8ed2ff 100%);
+  --vento-bg-page: #111318;
+  --vento-bg-surface: #171a21;
+  --vento-bg-elevated: rgba(28, 32, 42, 0.8);
+  --vento-bg-subtle: #1d212b;
+  --vento-border-subtle: rgba(255, 255, 255, 0.08);
+  --vento-border-strong: rgba(255, 255, 255, 0.15);
+  --vento-text-primary: #f5f7fa;
+  --vento-text-secondary: #a1a8b8;
+  --vento-text-muted: #6e7688;
+}
