@@ -9,12 +9,14 @@ import { useNavigate } from 'react-router-dom';
 import { ApiResponseCode } from '@/services/request';
 import ThemeSwitch from '@/components/ThemeSwitch';
 import { useUserStore } from '@/store/user';
+import { selectResolvedTheme, useAppStore } from '@/store/app';
 import './index.scss';
 
 const registrationClosedMessage = '当前未开放注册';
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const resolvedTheme = useAppStore(selectResolvedTheme);
   const setToken = useUserStore((state) => state.setToken);
   const setRefreshToken = useUserStore((state) => state.setRefreshToken);
   const setUserInfo = useUserStore((state) => state.setUserInfo);
@@ -45,8 +47,15 @@ export default function LoginPage() {
     <div className="auth-page" style={{ paddingInline: 15 }}>
       <div className="auth-card">
         <Space wrap style={{ width: '100%', justifyContent: 'space-between' }}>
+          <img
+            src={resolvedTheme === 'dark' ? '/vento-dark-64x64.png' : '/vento-light-64x64.png'}
+            alt="Vento"
+            width={28}
+            height={28}
+            style={{ display: 'block' }}
+          />
           <Typography.Title level={3} style={{ margin: 0 }}>
-            LLM Chat
+            Vento
           </Typography.Title>
           <ThemeSwitch />
         </Space>

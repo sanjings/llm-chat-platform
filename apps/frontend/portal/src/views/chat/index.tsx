@@ -5,7 +5,7 @@ import SessionBox from './components/Session';
 import ThemeSwitch from '@/components/ThemeSwitch';
 import User from './components/User';
 import ChatWindow from './components/Window';
-import { useAppStore } from '@/store/app';
+import { useAppStore, selectResolvedTheme } from '@/store/app';
 import type { SessionItem } from '@/services/api/session';
 import './index.scss';
 import { MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
@@ -21,6 +21,7 @@ export default function ChatPage() {
   const narrowLayout = useNarrowLayout();
   const collapsed = useAppStore((state) => state.collapsed);
   const setCollapsed = useAppStore((state) => state.setCollapsed);
+  const resolvedTheme = useAppStore(selectResolvedTheme);
   const { sessionId } = useParams<{ sessionId: string }>();
   const [listVersion, setListVersion] = useState(0);
   const [curSession, setCurSession] = useState<Session | null>(null);
@@ -54,8 +55,15 @@ export default function ChatPage() {
         <aside className="chat-page__panel" aria-hidden={collapsed}>
           <div className="chat-page__panel-inner">
             <div className="chat-page__panel-header">
+              <img
+                src={resolvedTheme === 'dark' ? '/vento-dark-64x64.png' : '/vento-light-64x64.png'}
+                alt="Vento"
+                width={24}
+                height={24}
+                style={{ display: 'block' }}
+              />
               <Typography.Title level={3} style={{ margin: 0, color: 'var(--app-text)' }}>
-                LLM Chat
+                Vento
               </Typography.Title>
               <ThemeSwitch />
             </div>
