@@ -47,16 +47,18 @@ export default function LoginPage() {
     <div className="auth-page" style={{ paddingInline: 15 }}>
       <div className="auth-card">
         <Space wrap style={{ width: '100%', justifyContent: 'space-between' }}>
-          <img
-            src={resolvedTheme === 'dark' ? '/vento-dark-64x64.png' : '/vento-light-64x64.png'}
-            alt="Vento"
-            width={28}
-            height={28}
-            style={{ display: 'block' }}
-          />
-          <Typography.Title level={3} style={{ margin: 0 }}>
-            Vento
-          </Typography.Title>
+          <Space size={8} align="center">
+            <img
+              src={resolvedTheme === 'dark' ? '/vento-dark-64x64.png' : '/vento-light-64x64.png'}
+              alt="Vento"
+              width={28}
+              height={28}
+              style={{ display: 'block' }}
+            />
+            <Typography.Title level={3} style={{ margin: 0 }}>
+              Vento
+            </Typography.Title>
+          </Space>
           <ThemeSwitch />
         </Space>
         {registrationEnabled && (
