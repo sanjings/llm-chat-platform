@@ -1,9 +1,10 @@
-import { ConfigProvider, theme } from 'antd';
+import { ConfigProvider } from 'antd';
 import Router from './router';
 import { selectResolvedTheme, useAppStore } from './store/app';
 import { useEffect } from 'react';
 import zhCN from 'antd/locale/zh_CN';
 import { AppTheme, resolveSystemTheme, SYSTEM_THEME_QUERY, ThemePreference } from './utils/theme';
+import { ventoDarkTheme, ventoLightTheme } from '@/theme/antd-theme';
 
 export default function App() {
   const themeMode = useAppStore((state) => state.themeMode);
@@ -25,15 +26,7 @@ export default function App() {
   }, [themeMode, setSystemTheme]);
 
   return (
-    <ConfigProvider
-      locale={zhCN}
-      theme={{
-        algorithm: resolvedTheme === AppTheme.DARK ? theme.darkAlgorithm : theme.defaultAlgorithm,
-        token: {
-          colorLink: resolvedTheme === AppTheme.DARK ? '#69b1ff' : '#1677ff',
-          colorPrimary: resolvedTheme === AppTheme.DARK ? '#1668dc' : '#1677ff'
-        }
-      }}>
+    <ConfigProvider locale={zhCN} theme={resolvedTheme === AppTheme.DARK ? ventoDarkTheme : ventoLightTheme}>
       <Router />
     </ConfigProvider>
   );
