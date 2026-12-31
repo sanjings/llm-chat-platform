@@ -2,8 +2,7 @@ import { useEffect, useLayoutEffect, useRef, forwardRef, useImperativeHandle, us
 import type { Message } from '@/store/chat';
 import MsgItem from './Item';
 import './index.scss';
-import { UpCircleOutlined } from '@ant-design/icons';
-import { isMobile } from '@/utils/env';
+import { ArrowDownOutlined } from '@ant-design/icons';
 import { hasFollowingMessages, isPersistedMessageId } from '@/utils/messageRewrite';
 
 export interface ChatBoxRef {
@@ -25,17 +24,21 @@ const ChatBox = forwardRef<
   const shouldAutoScrollRef = useRef(true);
   const frameRef = useRef<number | null>(null);
   const [distanceToBottom, setDistanceToBottom] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(0);
 
   const scrollToBottom = () => {
     shouldAutoScrollRef.current = true;
     const el = listRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    setDistanceToBottom(0);
   };
 
   useLayoutEffect(() => {
-    scrollToBottom();
+    shouldAutoScrollRef.current = true;
+    const el = listRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    setDistanceToBottom(0);
   }, [sessionKey]);
 
   useEffect(() => {
@@ -49,7 +52,6 @@ const ChatBox = forwardRef<
       const el = listRef.current;
       if (el) {
         setDistanceToBottom(el.scrollHeight - el.scrollTop - el.clientHeight);
-        setViewportHeight(el.clientHeight);
       }
       frameRef.current = null;
     });
@@ -74,13 +76,12 @@ const ChatBox = forwardRef<
     const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     shouldAutoScrollRef.current = distanceToBottom <= threshold;
     setDistanceToBottom(distanceToBottom);
-    setViewportHeight(el.clientHeight);
   };
 
   const showDown = useMemo(() => {
-    if (!isMobile || messages.length === 0) return false;
-    return distanceToBottom > viewportHeight;
-  }, [distanceToBottom, messages.length, viewportHeight]);
+    if (messages.length === 0) return false;
+    return distanceToBottom > 200;
+  }, [distanceToBottom, messages.length]);
 
   return (
     <div className="message-container">
@@ -97,7 +98,11 @@ const ChatBox = forwardRef<
         ))}
         <div ref={bottomRef} />
       </div>
-      {showDown && <UpCircleOutlined className="bottom-icon" onClick={scrollToBottom} />}
+      {showDown && (
+        <button type="button" className="bottom-icon" aria-label="回到底部" onClick={scrollToBottom}>
+          <ArrowDownOutlined />
+        </button>
+      )}
     </div>
   );
 });
