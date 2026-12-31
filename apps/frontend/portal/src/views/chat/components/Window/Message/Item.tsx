@@ -1,7 +1,9 @@
-import { CheckOutlined, CopyOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
-import { Modal } from 'antd';
+import { CheckOutlined, CopyOutlined, ReloadOutlined, ShareAltOutlined, StopOutlined } from '@ant-design/icons';
+import { Button, Modal } from 'antd';
 import { memo, useEffect, useRef, useState } from 'react';
 import Markdown from '@/components/Markdown';
+import { useAppStore, selectResolvedTheme } from '@/store/app';
+import { stripMarkdownToPlainText, truncateForShareCard } from '@/utils/plainText';
 import { ResponseFormatType } from '@/constants/chat';
 import { DRAFT_SESSION_KEY, useChatStore, type Message } from '@/store/chat';
 import { copyTextToClipboard } from '@/utils/codeBlock';
@@ -49,6 +51,28 @@ const ReasoningBlock = ({ text, generating }: { text: string; generating: boolea
   );
 };
 
+function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const result: string[] = [];
+  for (const paragraph of text.split('\n')) {
+    if (!paragraph) {
+      result.push('');
+      continue;
+    }
+    let line = '';
+    for (const char of paragraph) {
+      const testLine = line + char;
+      if (ctx.measureText(testLine).width > maxWidth && line) {
+        result.push(line);
+        line = char;
+      } else {
+        line = testLine;
+      }
+    }
+    if (line) result.push(line);
+  }
+  return result.length ? result : [''];
+}
+
 const MsgItem = ({
   msg,
   sessionId,
@@ -77,7 +101,10 @@ const MsgItem = ({
   const [draft, setDraft] = useState(msg.content || '');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [plainCopied, setPlainCopied] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+  const resolvedTheme = useAppStore(selectResolvedTheme);
 
   useEffect(() => {
     return () => {
@@ -206,6 +233,75 @@ const MsgItem = ({
     }, COPY_FEEDBACK_MS);
   };
 
+  const handleCopyPlainText = async () => {
+    const plain = stripMarkdownToPlainText(msg.content || '');
+    if (!plain) return;
+    const ok = await copyTextToClipboard(plain);
+    if (!ok) return;
+    setPlainCopied(true);
+    window.setTimeout(() => setPlainCopied(false), COPY_FEEDBACK_MS);
+  };
+
+  const shareCardText = truncateForShareCard(msg.content || '');
+
+  const renderShareCardCanvas = async (): Promise<Blob | null> => {
+    const canvas = document.createElement('canvas');
+    const scale = 2;
+    const width = 360 * scale;
+    const padding = 20 * scale;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.font = `${14 * scale}px sans-serif`;
+    const lines = wrapText(ctx, shareCardText, width - padding * 2);
+    const lineHeight = 22 * scale;
+    const height = padding + 24 * scale + lines.length * lineHeight + 16 * scale + 40 * scale + padding;
+    canvas.width = width;
+    canvas.height = height;
+    const ctx2 = canvas.getContext('2d');
+    if (!ctx2) return null;
+    const grad = ctx2.createLinearGradient(0, 0, width, height);
+    grad.addColorStop(0, resolvedTheme === 'dark' ? '#1b2a42' : '#e8eefa');
+    grad.addColorStop(1, resolvedTheme === 'dark' ? '#171a21' : '#ffffff');
+    ctx2.fillStyle = grad;
+    ctx2.fillRect(0, 0, width, height);
+    ctx2.fillStyle = resolvedTheme === 'dark' ? '#f5f7fa' : '#111318';
+    ctx2.font = `${14 * scale}px sans-serif`;
+    let y = padding + 24 * scale;
+    for (const line of lines) {
+      ctx2.fillText(line, padding, y);
+      y += lineHeight;
+    }
+    ctx2.fillStyle = resolvedTheme === 'dark' ? '#a1a8b8' : '#525866';
+    ctx2.font = `${11 * scale}px sans-serif`;
+    ctx2.fillText('Vento · 由 AI 生成，仅供参考', padding, height - padding);
+    return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), 'image/png'));
+  };
+
+  const handleSaveShareImage = async () => {
+    const blob = await renderShareCardCanvas();
+    if (!blob) return;
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'vento-share-card.png';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
+  };
+
+  const handleCopyShareImage = async () => {
+    const blob = await renderShareCardCanvas();
+    if (!blob) return;
+    try {
+      if (navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   const className = [
     'message-item',
     isUser ? 'message-item--user' : 'message-item--assistant',
@@ -220,117 +316,178 @@ const MsgItem = ({
   const displayText = isUser ? parseFileBlocks(msg.content || '').text : msg.content || '';
 
   return (
-    <div
-      className={className}
-      id={`chat-msg-${msg.localId || msg.id || ''}`}
-      style={{ alignSelf: isUser ? 'flex-end' : 'flex-start' }}>
-      {isEditing ? (
-        <>
-          <div className="message-item__status">编辑中</div>
-          <textarea
-            className="message-item__editor"
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            autoFocus
-          />
-          <div className="message-item__actions">
-            <button type="button" className="message-item__action" onClick={() => setEditing(false)}>
-              取消
-            </button>
-            <button
-              type="button"
-              className="message-item__action message-item__action--primary"
-              disabled={!draft.trim()}
-              onClick={() => void confirmEdit()}>
-              发送
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          {msg.role === 'assistant' ? (
-            <>
-              {msg.reasoning ? <ReasoningBlock text={msg.reasoning} generating={generating} /> : null}
-              {msg.content ? <Markdown>{msg.content}</Markdown> : null}
-              {generating ? (
-                <div className="message-item__generating-bar">
-                  <span className="message-item__status">正在生成…</span>
-                  <button
-                    type="button"
-                    className="message-item__action message-item__action--stop"
-                    onClick={() => stopSessionStream(sessionId)}>
-                    <StopOutlined />
-                    <span>停止生成 · Esc</span>
-                  </button>
-                </div>
-              ) : null}
-            </>
-          ) : (
-            <>
-              {parsedFiles.length > 0 && (
-                <div className="message-item__files">
-                  {parsedFiles.map((file, index) => (
-                    <div key={`${file.name}-${index}`} className="message-file-card">
-                      <span className="message-file-card__icon">{extLabel(file.name)}</span>
-                      <span className="message-file-card__grow">
-                        <span className="message-file-card__name">{file.name}</span>
-                        <span className="message-file-card__meta">
-                          {formatSize(file.size)}
-                          {file.lines ? ` · ${file.lines} 行` : ''}
-                        </span>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {displayText ? <div className="message-item__body">{displayText}</div> : null}
-            </>
-          )}
-          {canEdit ? (
+    <>
+      <div
+        className={className}
+        id={`chat-msg-${msg.localId || msg.id || ''}`}
+        style={{ alignSelf: isUser ? 'flex-end' : 'flex-start' }}>
+        {isEditing ? (
+          <>
+            <div className="message-item__status">编辑中</div>
+            <textarea
+              className="message-item__editor"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              autoFocus
+            />
             <div className="message-item__actions">
-              <button type="button" className="message-item__action" onClick={startEdit}>
-                编辑
+              <button type="button" className="message-item__action" onClick={() => setEditing(false)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="message-item__action message-item__action--primary"
+                disabled={!draft.trim()}
+                onClick={() => void confirmEdit()}>
+                发送
               </button>
             </div>
-          ) : null}
-          {!isUser && !generating && (canCopyAssistant || canRegenerate) ? (
-            <div className="message-item__actions message-item__actions--assistant">
-              {canCopyAssistant ? (
-                <button
-                  type="button"
-                  className={`message-item__action${copied ? ' message-item__action--copied' : ''}`}
-                  aria-label={copied ? '已复制回复' : '复制回复'}
-                  onClick={() => void handleCopyAssistant()}>
-                  {copied ? <CheckOutlined /> : <CopyOutlined />}
-                  <span>{copied ? '已复制' : '复制'}</span>
+          </>
+        ) : (
+          <>
+            {msg.role === 'assistant' ? (
+              <>
+                {msg.reasoning ? <ReasoningBlock text={msg.reasoning} generating={generating} /> : null}
+                {msg.content ? <Markdown>{msg.content}</Markdown> : null}
+                {generating ? (
+                  <div className="message-item__generating-bar">
+                    <span className="message-item__status">正在生成…</span>
+                    <button
+                      type="button"
+                      className="message-item__action message-item__action--stop"
+                      onClick={() => stopSessionStream(sessionId)}>
+                      <StopOutlined />
+                      <span>停止生成 · Esc</span>
+                    </button>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <>
+                {parsedFiles.length > 0 && (
+                  <div className="message-item__files">
+                    {parsedFiles.map((file, index) => (
+                      <div key={`${file.name}-${index}`} className="message-file-card">
+                        <span className="message-file-card__icon">{extLabel(file.name)}</span>
+                        <span className="message-file-card__grow">
+                          <span className="message-file-card__name">{file.name}</span>
+                          <span className="message-file-card__meta">
+                            {formatSize(file.size)}
+                            {file.lines ? ` · ${file.lines} 行` : ''}
+                          </span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {displayText ? <div className="message-item__body">{displayText}</div> : null}
+              </>
+            )}
+            {canEdit ? (
+              <div className="message-item__actions">
+                <button type="button" className="message-item__action" onClick={startEdit}>
+                  编辑
                 </button>
-              ) : null}
-              {canRegenerate ? (
-                <button
-                  type="button"
-                  className="message-item__action"
-                  aria-label="重新生成"
-                  onClick={handleRegenerateClick}>
-                  <ReloadOutlined />
-                  <span>重新生成</span>
-                </button>
-              ) : null}
-              {isFailedMessage ? (
-                <button
-                  type="button"
-                  className="message-item__action message-item__action--primary"
-                  aria-label="一键重试"
-                  disabled={busy}
-                  onClick={() => void retry()}>
-                  <ReloadOutlined />
-                  <span>一键重试</span>
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-        </>
-      )}
-    </div>
+              </div>
+            ) : null}
+            {!isUser && !generating && (canCopyAssistant || canRegenerate) ? (
+              <div className="message-item__actions message-item__actions--assistant">
+                {canCopyAssistant ? (
+                  <button
+                    type="button"
+                    className={`message-item__action${copied ? ' message-item__action--copied' : ''}`}
+                    aria-label={copied ? '已复制回复' : '复制回复'}
+                    onClick={() => void handleCopyAssistant()}>
+                    {copied ? <CheckOutlined /> : <CopyOutlined />}
+                    <span>{copied ? '已复制' : '复制'}</span>
+                  </button>
+                ) : null}
+                {canCopyAssistant ? (
+                  <button
+                    type="button"
+                    className={`message-item__action${plainCopied ? ' message-item__action--copied' : ''}`}
+                    aria-label="复制纯文本"
+                    onClick={() => void handleCopyPlainText()}>
+                    {plainCopied ? <CheckOutlined /> : <CopyOutlined />}
+                    <span>{plainCopied ? '已复制' : '复制纯文本'}</span>
+                  </button>
+                ) : null}
+                {canCopyAssistant ? (
+                  <button
+                    type="button"
+                    className="message-item__action"
+                    aria-label="复制 Markdown"
+                    onClick={() => void handleCopyAssistant()}>
+                    <CopyOutlined />
+                    <span>复制 Markdown</span>
+                  </button>
+                ) : null}
+                {canCopyAssistant ? (
+                  <button
+                    type="button"
+                    className="message-item__action"
+                    aria-label="生成分享卡片"
+                    onClick={() => setShareOpen(true)}>
+                    <ShareAltOutlined />
+                    <span>生成分享图片</span>
+                  </button>
+                ) : null}
+                {canRegenerate ? (
+                  <button
+                    type="button"
+                    className="message-item__action"
+                    aria-label="重新生成"
+                    onClick={handleRegenerateClick}>
+                    <ReloadOutlined />
+                    <span>重新生成</span>
+                  </button>
+                ) : null}
+                {isFailedMessage ? (
+                  <button
+                    type="button"
+                    className="message-item__action message-item__action--primary"
+                    aria-label="一键重试"
+                    disabled={busy}
+                    onClick={() => void retry()}>
+                    <ReloadOutlined />
+                    <span>一键重试</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
+      <Modal open={shareOpen} title="分享卡片" onCancel={() => setShareOpen(false)} footer={null} width={400}>
+        <div
+          className="message-share-card"
+          style={{ padding: '16px', borderRadius: 12, background: 'var(--surface-muted)' }}>
+          <div style={{ whiteSpace: 'pre-wrap', color: 'var(--app-text)' }}>{shareCardText}</div>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              marginTop: 14,
+              fontSize: 11,
+              color: 'var(--text-secondary)'
+            }}>
+            <img
+              src={resolvedTheme === 'dark' ? '/vento-dark-64x64.png' : '/vento-light-64x64.png'}
+              alt="Vento"
+              width={16}
+              height={16}
+              style={{ borderRadius: 5 }}
+            />
+            <span>Vento · 由 AI 生成，仅供参考</span>
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginTop: 12 }}>
+          <Button onClick={() => void handleSaveShareImage()}>保存图片</Button>
+          <Button onClick={() => void handleCopyShareImage()}>复制图片</Button>
+        </div>
+      </Modal>
+    </>
   );
 };
 
