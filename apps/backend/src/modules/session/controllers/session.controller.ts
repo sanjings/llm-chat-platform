@@ -10,7 +10,13 @@ import {
   SessionListResponseDto,
   SessionMessagesResponseDto
 } from '../dtos/session-response.dto';
-import { BatchDeleteSessionsDto, PinSessionDto, SessionDto, SessionListQueryDto } from '../dtos/session.dto';
+import {
+  BatchDeleteSessionsDto,
+  PinSessionDto,
+  SessionDto,
+  SessionListQueryDto,
+  UpdateSessionSystemPromptDto
+} from '../dtos/session.dto';
 import { SessionService } from '../services/session.service';
 
 @Controller('session')
@@ -52,25 +58,10 @@ export class SessionController {
 
   @Post('system-prompt/update')
   @ApiOperation({ summary: '更新会话系统提示词（传空或 null 清除）' })
-  @ApiBody({ type: Object })
+  @ApiBody({ type: UpdateSessionSystemPromptDto })
   @ApiOkResponse({ description: '更新成功', type: SessionItemDto })
-  async updateSystemPrompt(
-    @Body() body: { id: string; systemPrompt?: string | null },
-    @CurrentUser() user: JwtPayload
-  ) {
+  async updateSystemPrompt(@Body() body: UpdateSessionSystemPromptDto, @CurrentUser() user: JwtPayload) {
     return this.sessionService.updateSystemPrompt(body.id, user.sub, body.systemPrompt ?? null);
-  }
-
-  @Put(':id/system-prompt')
-  @ApiOperation({ summary: '更新会话系统提示词（按路径 ID）' })
-  @ApiBody({ type: Object })
-  @ApiOkResponse({ description: '更新成功', type: SessionItemDto })
-  async updateSystemPromptById(
-    @Param('id') id: string,
-    @Body() body: { systemPrompt?: string | null },
-    @CurrentUser() user: JwtPayload
-  ) {
-    return this.sessionService.updateSystemPrompt(id, user.sub, body.systemPrompt ?? null);
   }
 
   @Post('title/update')

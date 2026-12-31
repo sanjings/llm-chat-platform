@@ -46,6 +46,19 @@ export class PinSessionDto {
   pinned: boolean;
 }
 
+export class UpdateSessionSystemPromptDto {
+  @ApiProperty({ description: '会话 ID' })
+  @IsNotEmpty()
+  @IsString()
+  id: string;
+
+  @ApiPropertyOptional({ nullable: true, description: '系统提示词，传空或 null 清除，上限 2000 字' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000, { message: '系统提示词不能超过 2000 字' })
+  systemPrompt?: string | null;
+}
+
 export class BatchDeleteSessionsDto {
   @ApiProperty({
     type: [String],

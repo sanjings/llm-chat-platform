@@ -171,6 +171,7 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
               sessionId={sessionId}
               messages={messages}
               modelId={curSession?.llmModelId?.trim() || curModel}
+              systemPrompt={sessionId ? systemPrompt : draftSystemPrompt}
               onSessionUpdated={onSessionUpdated}
             />
           )
@@ -203,9 +204,12 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
             }
             systemPrompt={sessionId ? systemPrompt : draftSystemPrompt}
             onSystemPromptChange={(value) => {
-              if (sessionId) setSystemPrompt(value);
-              else setDraftSystemPrompt(value);
-              onSessionUpdated();
+              if (sessionId) {
+                setSystemPrompt(value);
+                onSessionUpdated();
+              } else {
+                setDraftSystemPrompt(value);
+              }
             }}
           />
           {!isEmptyView && <p className="ai-tip">内容由 AI 生成，请仔细甄别</p>}

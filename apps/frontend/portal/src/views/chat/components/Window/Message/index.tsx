@@ -16,9 +16,10 @@ const ChatBox = forwardRef<
     sessionId: string | null;
     messages: Message[];
     modelId?: string;
+    systemPrompt?: string | null;
     onSessionUpdated?: () => void;
   }
->(({ sessionKey, sessionId, messages, modelId, onSessionUpdated }, forwardedRef) => {
+>(({ sessionKey, sessionId, messages, modelId, systemPrompt, onSessionUpdated }, forwardedRef) => {
   const listRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const shouldAutoScrollRef = useRef(true);
@@ -112,6 +113,7 @@ const ChatBox = forwardRef<
             msg={m}
             sessionId={sessionId}
             modelId={modelId}
+            systemPrompt={systemPrompt}
             hasFollowing={m.role === 'assistant' && isPersistedMessageId(m.id) && hasFollowingMessages(messages, m.id)}
             onSessionUpdated={onSessionUpdated}
           />
