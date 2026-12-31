@@ -172,6 +172,7 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
               messages={messages}
               modelId={curSession?.llmModelId?.trim() || curModel}
               systemPrompt={sessionId ? systemPrompt : draftSystemPrompt}
+              onSessionCreated={onSessionCreated}
               onSessionUpdated={onSessionUpdated}
             />
           )

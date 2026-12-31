@@ -23,7 +23,9 @@ import {
   applyRegenerateAssistant,
   assignPersistedMessageIds,
   hasRewritePartialContent,
-  resolveRewriteMessagesAfterStreamEnd
+  resolveLocalRetryTurn,
+  resolveRewriteMessagesAfterStreamEnd,
+  type RetryLocalTarget
 } from '@/utils/messageRewrite';
 
 export type Message = PartialKey<
@@ -51,6 +53,8 @@ type SendMessageOptions = {
   onSessionUpdated?: () => void;
   editUserMessageId?: number;
   regenerateAssistantMessageId?: number;
+  /** 本地未落库消息的一键重试：按原用户内容重发，并移除失败的用户副本与错误助手气泡 */
+  retryFailedLocal?: RetryLocalTarget;
 };
 
 type ChatState = {
@@ -333,19 +337,26 @@ export const useChatStore = create<ChatState>()((set, get) => {
       const regenerateAssistantMessageId = options?.regenerateAssistantMessageId;
       const isRewrite = editUserMessageId != null || regenerateAssistantMessageId != null;
       const content = text.trim();
+      const sessionKey = getSessionKey(sessionId);
+      const retryTurn =
+        !isRewrite && options?.retryFailedLocal
+          ? resolveLocalRetryTurn(get().messagesBySession[sessionKey] || [], options.retryFailedLocal)
+          : null;
       if (isRewrite) {
         if (!sessionId) return;
         if (editUserMessageId != null && !content) return;
+      } else if (options?.retryFailedLocal) {
+        if (!retryTurn) return;
       } else if (!content) {
         return;
       }
 
-      const sessionKey = getSessionKey(sessionId);
+      const sendContent = retryTurn ? retryTurn.userContent : content;
       const requestId = createLocalId();
       const userLocalId = createLocalId();
       const assistantLocalId = createLocalId();
       const controller = new AbortController();
-      const snapshot = [...(get().messagesBySession[sessionKey] || [])];
+      const snapshot = [...(retryTurn ? retryTurn.messages : get().messagesBySession[sessionKey] || [])];
       const assistantPlaceholder = { localId: assistantLocalId, requestId };
       let nextMessages: Message[] | null = null;
       if (editUserMessageId != null) {
@@ -355,7 +366,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
       } else {
         nextMessages = [
           ...snapshot,
-          { role: 'user', content, localId: userLocalId },
+          { role: 'user', content: sendContent, localId: userLocalId },
           { role: 'assistant', content: '', localId: assistantLocalId, requestId }
         ];
       }
