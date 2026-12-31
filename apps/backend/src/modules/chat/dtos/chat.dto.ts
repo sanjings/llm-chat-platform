@@ -1,5 +1,15 @@
 import { Type } from 'class-transformer';
-import { IsArray, IsIn, IsInt, IsNotEmpty, IsOptional, IsPositive, IsString, ValidateNested } from 'class-validator';
+import {
+  IsArray,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsPositive,
+  IsString,
+  MaxLength,
+  ValidateNested
+} from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { MESSAGE_ROLE_WIRE, type MessageRoleWire } from 'src/constants/role.const';
 
@@ -45,6 +55,15 @@ export class ChatDto {
   @IsOptional()
   @IsIn(RESPONSE_FORMAT_WIRE, { message: 'responseFormat 须为 text / markdown' })
   responseFormat?: ResponseFormatWire;
+
+  @ApiPropertyOptional({
+    example: '你是一名专业翻译……',
+    description: '会话系统提示词，上限 2000 字；传入时写入/更新当前会话'
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000, { message: '系统提示词不能超过 2000 字' })
+  systemPrompt?: string;
 
   /**
    * 就地编辑该条已发送的用户消息，并在生成成功后用新结果替换其后的消息。

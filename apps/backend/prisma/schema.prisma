@@ -21,6 +21,8 @@ model Session {
   llmModelId  String?
   /** 会话置顶时间；非空表示已置顶，侧栏同组内置顶项按置顶时间倒序排列 */
   pinnedAt    DateTime?
+  /** 本会话的系统提示词（可选），调用 LLM 时注入为 system 消息，上限 2000 字 */
+  systemPrompt String? @db.Text
   createTime  DateTime  @default(now())
   updateTime  DateTime  @updatedAt
 

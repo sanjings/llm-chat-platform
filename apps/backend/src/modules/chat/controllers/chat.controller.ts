@@ -66,7 +66,8 @@ export class ChatController {
           sessionId: body.sessionId,
           editUserMessageId: body.editUserMessageId,
           regenerateAssistantMessageId: body.regenerateAssistantMessageId
-        }
+        },
+        body.systemPrompt
       );
     } catch (error) {
       // 参数/权限类异常保持 Nest 原有响应；上游超时、连不上、额度用尽等在这里给出明确 JSON 错误。

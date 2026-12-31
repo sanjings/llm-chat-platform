@@ -46,8 +46,31 @@ export class SessionController {
   @Post('create')
   @ApiOperation({ summary: '创建会话' })
   @ApiOkResponse({ description: '创建成功', type: SessionItemDto })
-  async createSession(@Body() body: { title?: string }, @CurrentUser() user: JwtPayload) {
-    return this.sessionService.createSession(user.sub, body?.title);
+  async createSession(@Body() body: { title?: string; systemPrompt?: string | null }, @CurrentUser() user: JwtPayload) {
+    return this.sessionService.createSession(user.sub, body?.title, undefined, body?.systemPrompt ?? undefined);
+  }
+
+  @Post('system-prompt/update')
+  @ApiOperation({ summary: '更新会话系统提示词（传空或 null 清除）' })
+  @ApiBody({ type: Object })
+  @ApiOkResponse({ description: '更新成功', type: SessionItemDto })
+  async updateSystemPrompt(
+    @Body() body: { id: string; systemPrompt?: string | null },
+    @CurrentUser() user: JwtPayload
+  ) {
+    return this.sessionService.updateSystemPrompt(body.id, user.sub, body.systemPrompt ?? null);
+  }
+
+  @Put(':id/system-prompt')
+  @ApiOperation({ summary: '更新会话系统提示词（按路径 ID）' })
+  @ApiBody({ type: Object })
+  @ApiOkResponse({ description: '更新成功', type: SessionItemDto })
+  async updateSystemPromptById(
+    @Param('id') id: string,
+    @Body() body: { systemPrompt?: string | null },
+    @CurrentUser() user: JwtPayload
+  ) {
+    return this.sessionService.updateSystemPrompt(id, user.sub, body.systemPrompt ?? null);
   }
 
   @Post('title/update')

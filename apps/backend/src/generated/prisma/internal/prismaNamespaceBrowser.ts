@@ -79,6 +79,7 @@ export const SessionScalarFieldEnum = {
   userId: 'userId',
   llmModelId: 'llmModelId',
   pinnedAt: 'pinnedAt',
+  systemPrompt: 'systemPrompt',
   createTime: 'createTime',
   updateTime: 'updateTime'
 } as const
@@ -145,7 +146,8 @@ export const SessionOrderByRelevanceFieldEnum = {
   id: 'id',
   title: 'title',
   userId: 'userId',
-  llmModelId: 'llmModelId'
+  llmModelId: 'llmModelId',
+  systemPrompt: 'systemPrompt'
 } as const
 
 export type SessionOrderByRelevanceFieldEnum = (typeof SessionOrderByRelevanceFieldEnum)[keyof typeof SessionOrderByRelevanceFieldEnum]
