@@ -28,9 +28,12 @@ const ChatBox = forwardRef<
 
   const scrollToBottom = () => {
     shouldAutoScrollRef.current = true;
-    programmaticScrollRef.current = true;
     const el = listRef.current;
     if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distance > 80) {
+      programmaticScrollRef.current = true;
+    }
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
     setDistanceToBottom(0);
   };
