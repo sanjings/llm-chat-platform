@@ -23,6 +23,7 @@ const ChatBox = forwardRef<
   const bottomRef = useRef<HTMLDivElement>(null);
   const shouldAutoScrollRef = useRef(true);
   const programmaticScrollRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
   const frameRef = useRef<number | null>(null);
   const [distanceToBottom, setDistanceToBottom] = useState(0);
 
@@ -31,6 +32,7 @@ const ChatBox = forwardRef<
     const el = listRef.current;
     if (!el) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    lastScrollTopRef.current = el.scrollTop;
     if (distance > 80) {
       programmaticScrollRef.current = true;
     }
@@ -44,6 +46,7 @@ const ChatBox = forwardRef<
     const el = listRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
     setDistanceToBottom(0);
   }, [sessionKey]);
 
@@ -80,15 +83,18 @@ const ChatBox = forwardRef<
     if (!el) return;
     const threshold = 80;
     const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const scrolledUp = el.scrollTop < lastScrollTopRef.current;
     if (programmaticScrollRef.current) {
       if (distanceToBottom <= threshold) {
         programmaticScrollRef.current = false;
         shouldAutoScrollRef.current = true;
       }
-      setDistanceToBottom(distanceToBottom);
-      return;
+    } else if (scrolledUp && distanceToBottom > threshold) {
+      shouldAutoScrollRef.current = false;
+    } else if (distanceToBottom <= threshold) {
+      shouldAutoScrollRef.current = true;
     }
-    shouldAutoScrollRef.current = distanceToBottom <= threshold;
+    lastScrollTopRef.current = el.scrollTop;
     setDistanceToBottom(distanceToBottom);
   };
 
