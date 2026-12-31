@@ -657,7 +657,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
                 ...state.streamBySession,
                 [sessionKey]: {
                   status: 'error',
-                  requestId: null,
+                  requestId,
                   error: failureMessage
                 }
               }
@@ -733,7 +733,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
             nextMessagesBySession[createdSessionId] = draftMessages;
             nextStreamBySession[createdSessionId] = {
               status: 'error',
-              requestId: null,
+              requestId,
               error: failureMessage
             };
             return {
@@ -751,7 +751,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
               ...state.streamBySession,
               [sessionKey]: {
                 status: aborted ? 'stopped' : 'error',
-                requestId: null,
+                requestId: aborted ? null : requestId,
                 error: aborted ? null : failureMessage
               }
             }

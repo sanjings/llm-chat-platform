@@ -69,6 +69,7 @@ const MsgItem = ({
   const streaming = stream?.status === 'streaming';
   const generating = streaming && Boolean(msg.requestId) && msg.requestId === stream?.requestId;
   const streamError = !streaming && stream?.status === 'error' ? stream?.error : null;
+  const isFailedMessage = Boolean(streamError && msg.requestId && msg.requestId === stream?.requestId);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(msg.content || '');
   const [busy, setBusy] = useState(false);
@@ -86,7 +87,7 @@ const MsgItem = ({
   const failureNotice = !isUser && isQuotaExhaustedNotice(msg.content);
   const canRewrite = Boolean(sessionId) && isPersistedMessageId(msg.id) && !streaming && !busy;
   const canEdit = isUser && canRewrite;
-  const canRegenerate = !isUser && canRewrite && !generating;
+  const canRegenerate = !isUser && canRewrite && !generating && !isFailedMessage;
   const canCopyAssistant = !isUser && !generating && Boolean(msg.content?.trim());
   const isEditing = editing && !streaming && !generating;
 
@@ -123,10 +124,10 @@ const MsgItem = ({
   };
 
   const retry = async () => {
-    if (!sessionId || busy) return;
+    if (busy) return;
     setBusy(true);
     try {
-      if (isPersistedMessageId(msg.id)) {
+      if (sessionId && isPersistedMessageId(msg.id)) {
         await sendMessage(sessionId, '', modelId, ResponseFormatType.MARKDOWN, {
           regenerateAssistantMessageId: msg.id,
           onSessionUpdated
@@ -273,7 +274,7 @@ const MsgItem = ({
                   <span>重新生成</span>
                 </button>
               ) : null}
-              {streamError ? (
+              {isFailedMessage ? (
                 <button
                   type="button"
                   className="message-item__action message-item__action--primary"
