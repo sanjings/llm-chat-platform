@@ -19,6 +19,7 @@ import { StandardResponse } from 'src/common/response/standard.response';
 type FinishReason = 'end' | 'error' | 'disconnect' | 'cancel';
 
 type StreamFailure = { code: ChatStreamErrorCode; message: string };
+type SaveAssistantResult = { saved: boolean; assistantMessageId: number | null };
 
 /** 进行中流的登记：协作停止时按 sessionId 找到，并校验属于当前用户。 */
 type ActiveStreamEntry = {
@@ -105,35 +106,44 @@ export class ChatController {
       }
     };
 
-    const writeErrorEvent = (code: Parameters<typeof formatChatStreamError>[0], message: string) => {
+    const writeErrorEvent = (
+      code: Parameters<typeof formatChatStreamError>[0],
+      message: string,
+      assistantMessageId?: number | null
+    ) => {
       if (!res.headersSent || res.writableEnded || clientDisconnected) return;
-      res.write(formatChatStreamError(code, message));
+      res.write(formatChatStreamError(code, message, assistantMessageId));
     };
 
     /**
      * 正文或思考有其一就算已生成内容；两者都空才无需保存。
      * 就地改写只在生成成功（或用户主动停止且已有内容）时提交，失败和断线都保持原历史。
      */
-    const saveAssistantIfAny = async (commitRewrite = false): Promise<boolean> => {
+    const saveAssistantIfAny = async (commitRewrite = false): Promise<SaveAssistantResult> => {
       flushTrailingLine();
       const hasContent = Boolean(sseState.content.trim() || sseState.reasoning.trim());
       if (rewrite) {
-        if (!commitRewrite || !hasContent) return true;
+        if (!commitRewrite || !hasContent) return { saved: true, assistantMessageId: null };
         try {
           await this.chatService.commitRewrite(user.sub, rewrite, sseState.content, sseState.reasoning);
-          return true;
+          return { saved: true, assistantMessageId: null };
         } catch (error) {
           this.logger.error(`提交改写历史失败，sessionId=${sessionId}`, error as Error);
-          return false;
+          return { saved: false, assistantMessageId: null };
         }
       }
-      if (!hasContent) return true;
+      if (!hasContent) return { saved: true, assistantMessageId: null };
       try {
-        await this.chatService.saveAssistantMsg(user.sub, sessionId, sseState.content, sseState.reasoning);
-        return true;
+        const savedMessage = await this.chatService.saveAssistantMsg(
+          user.sub,
+          sessionId,
+          sseState.content,
+          sseState.reasoning
+        );
+        return { saved: true, assistantMessageId: savedMessage?.id ?? null };
       } catch (error) {
         this.logger.error(`保存助手消息失败，sessionId=${sessionId}`, error as Error);
-        return false;
+        return { saved: false, assistantMessageId: null };
       }
     };
 
@@ -159,12 +169,12 @@ export class ChatController {
         return;
       }
 
-      const saved = await saveAssistantIfAny(reason === 'end' || reason === 'cancel');
+      const saveResult = await saveAssistantIfAny(reason === 'end' || reason === 'cancel');
       if (reason === 'error') {
         const failure = failureOverride ?? classifyStreamError(error, { keySource });
-        writeErrorEvent(failure.code, failure.message);
+        writeErrorEvent(failure.code, failure.message, saveResult.assistantMessageId);
       }
-      if (!saved) writeErrorEvent('save_failed', saveFailureMessage);
+      if (!saveResult.saved) writeErrorEvent('save_failed', saveFailureMessage);
       if (!res.writableEnded) res.end();
     };
 

@@ -616,6 +616,34 @@ describe('chat model routing', () => {
     const roles = prisma.message.create.mock.calls.map((call: [{ data: { role: string } }]) => call[0].data.role);
     expect(roles).toEqual(['USER']);
   });
+
+  it('returns the saved assistant message id for stream error reporting and skips empty saves', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const prisma = {
+      message: {
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: 22, ...data }))
+      },
+      userProviderKey: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findUnique: jest.fn().mockResolvedValue(null)
+      }
+    };
+    const sessionService = {
+      existSession: jest.fn(async () => true),
+      findSessionForChat: jest.fn(async () => ({ llmModelId: null }))
+    };
+    const chat = new ChatService(sessionService as never, prisma as never, {} as never);
+
+    await expect(chat.saveAssistantMsg('user-1', 'session-1', '', '只思考')).resolves.toEqual({ id: 22 });
+    expect(prisma.message.create).toHaveBeenCalledWith({
+      data: { sessionId: 'session-1', role: 'ASSISTANT', content: '', reasoning: '只思考' }
+    });
+
+    prisma.message.create.mockClear();
+    await expect(chat.saveAssistantMsg('user-1', 'session-1', '   ', ' ')).resolves.toBeNull();
+    expect(prisma.message.create).not.toHaveBeenCalled();
+  });
 });
 
 describe('chat rewrite', () => {
@@ -714,6 +742,63 @@ describe('chat rewrite', () => {
     });
     expect(prisma.message.create).not.toHaveBeenCalled();
     expect(tx.message.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('reuses a saved failed assistant id with session ownership checks, context, and system prompt', async () => {
+    const { chat, http, prisma, sessionService, tx } = createRewriteChat();
+    const failedAssistant = {
+      id: 8,
+      sessionId: 'session-1',
+      role: 'ASSISTANT',
+      content: '',
+      reasoning: '失败前的思考'
+    };
+    prisma.message.findFirst.mockResolvedValue(failedAssistant);
+    const messages = [
+      { role: 'user', content: '上一问' },
+      { role: 'assistant', content: '上一答' },
+      { role: 'user', content: '本轮原问' }
+    ];
+
+    const result = await chat.chatStream(
+      'user-1',
+      messages,
+      'session-1',
+      'qwen3.8-flash',
+      undefined,
+      { regenerateAssistantMessageId: failedAssistant.id },
+      '保留的系统预设'
+    );
+
+    expect(sessionService.findSessionForChat).toHaveBeenCalledWith('user-1', 'session-1');
+    expect(prisma.message.findFirst).toHaveBeenCalledWith({
+      where: { id: failedAssistant.id, sessionId: 'session-1' }
+    });
+    expect(result.rewrite).toEqual({
+      type: 'regenerate',
+      sessionId: 'session-1',
+      assistantMessageId: failedAssistant.id
+    });
+    expect(prisma.message.create).not.toHaveBeenCalled();
+    expect(tx.message.deleteMany).not.toHaveBeenCalled();
+    expect(http.post.mock.calls[0][1].messages).toEqual([
+      { role: 'system', content: '保留的系统预设' },
+      { role: 'user', content: '上一问' },
+      { role: 'assistant', content: '上一答' },
+      { role: 'user', content: '本轮原问' }
+    ]);
+
+    await chat.commitRewrite(
+      'user-1',
+      { type: 'regenerate', sessionId: 'session-1', assistantMessageId: failedAssistant.id },
+      '重试后的回答'
+    );
+    expect(tx.message.deleteMany).toHaveBeenCalledWith({
+      where: { sessionId: 'session-1', id: { gte: failedAssistant.id } }
+    });
+    expect(tx.message.create).toHaveBeenCalledWith({
+      data: { sessionId: 'session-1', role: 'ASSISTANT', content: '重试后的回答' }
+    });
   });
 
   it('rejects rewrite when the session does not exist', async () => {

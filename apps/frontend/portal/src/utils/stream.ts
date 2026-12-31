@@ -1,5 +1,6 @@
 import { isQuotaExhausted, QUOTA_EXHAUSTED_CODE, quotaExhaustedMessage } from '@/utils/quotaExhausted';
 import { INVALID_API_KEY_CODE, invalidApiKeyMessage, isInvalidApiKey, type ApiKeySource } from '@/utils/invalidApiKey';
+import { isPersistedMessageId } from '@/utils/messageRewrite';
 
 /**
  * 解析后端转发的 SSE。
@@ -27,6 +28,8 @@ export type ChatStreamErrorEvent = {
   type: 'chat-error';
   code: ChatStreamErrorCode;
   message: string;
+  /** 已落库的失败助手消息 ID；未保存或保存失败时不存在。 */
+  assistantMessageId?: number;
 };
 
 const CHAT_STREAM_ERROR_CODES: ChatStreamErrorCode[] = [
@@ -72,19 +75,27 @@ const asChatStreamError = (value: unknown): ChatStreamErrorEvent | null => {
     : 'upstream_error';
   const message =
     typeof record.message === 'string' && record.message.trim() ? record.message.trim() : fallbackErrorMessage;
-  return { type: 'chat-error', code, message };
+  const assistantMessageId = isPersistedMessageId(record.assistantMessageId) ? record.assistantMessageId : undefined;
+  return {
+    type: 'chat-error',
+    code,
+    message,
+    ...(assistantMessageId != null ? { assistantMessageId } : {})
+  };
 };
 
 /** 服务端在流中报告的失败；在流结束后统一抛出，避免漏掉后面的保存失败提示。 */
 export class ChatStreamError extends Error {
   readonly code: ChatStreamErrorCode;
   readonly events: ChatStreamErrorEvent[];
+  readonly assistantMessageId?: number;
 
   constructor(events: ChatStreamErrorEvent[]) {
     const messages = Array.from(new Set(events.map((event) => event.message).filter(Boolean)));
     super(messages.join('；') || fallbackErrorMessage);
     this.name = 'ChatStreamError';
     this.code = events.find((event) => event.code === 'save_failed')?.code || events[0]?.code || 'upstream_error';
+    this.assistantMessageId = events.find((event) => event.assistantMessageId != null)?.assistantMessageId;
     this.events = events;
   }
 }
