@@ -13,11 +13,11 @@
   --vento-bg-page: #faf9f7;
   --vento-bg-surface: #ffffff;
   --vento-bg-elevated: rgba(255, 255, 255, 0.82);
-  --vento-bg-subtle: #f2f1ee;
+  --vento-bg-subtle: #f1efeb;
 
   /* Borders & Dividers */
-  --vento-border-subtle: rgba(17, 19, 24, 0.08);
-  --vento-border-strong: rgba(17, 19, 24, 0.14);
+  --vento-border-subtle: #e6e2db;
+  --vento-border-strong: #d9d5cd;
 
   /* Typography */
   --vento-text-primary: #111318;
@@ -44,7 +44,7 @@
   --vento-bg-page: #111318;
   --vento-bg-surface: #171a21;
   --vento-bg-elevated: rgba(28, 32, 42, 0.8);
-  --vento-bg-subtle: #1d212b;
+  --vento-bg-subtle: #0d0f13;
 
   /* Borders & Dividers */
   --vento-border-subtle: rgba(255, 255, 255, 0.08);
