@@ -89,6 +89,7 @@ const MsgItem = ({
   modelId,
   systemPrompt,
   hasFollowing = false,
+  onSessionCreated,
   onSessionUpdated
 }: {
   msg: Message;
@@ -96,6 +97,7 @@ const MsgItem = ({
   modelId?: string;
   systemPrompt?: string | null;
   hasFollowing?: boolean;
+  onSessionCreated?: (sessionId: string) => void;
   onSessionUpdated?: () => void;
 }) => {
   const isUser = msg.role === 'user';
@@ -176,6 +178,7 @@ const MsgItem = ({
           ResponseFormatType.MARKDOWN,
           {
             regenerateAssistantMessageId: msg.id,
+            onSessionCreated,
             onSessionUpdated
           },
           systemPrompt ?? undefined
@@ -192,6 +195,7 @@ const MsgItem = ({
               id: msg.id,
               requestId: msg.requestId
             },
+            onSessionCreated,
             onSessionUpdated
           },
           systemPrompt ?? undefined

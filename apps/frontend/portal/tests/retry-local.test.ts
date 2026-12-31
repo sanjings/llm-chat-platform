@@ -95,3 +95,23 @@ test('已有落库 ID 的重试继续走重新生成路径，两条重试分支�
   assert.match(store, /resolveLocalRetryTurn/);
   assert.match(store, /retryTurn \? retryTurn\.messages/);
 });
+
+test('首问失败重试成功后复用普通发送的建会话回调，自动进入新会话', () => {
+  const windowSource = readPortal('views/chat/components/Window/index.tsx');
+  const listSource = readPortal('views/chat/components/Window/Message/index.tsx');
+  const itemSource = readPortal('views/chat/components/Window/Message/Item.tsx');
+  const storeSource = readPortal('store/chat.ts');
+
+  assert.match(windowSource, /onSessionCreated=\{onSessionCreated\}/);
+  assert.match(listSource, /onSessionCreated\?: \(sessionId: string\) => void/);
+  assert.match(listSource, /onSessionCreated=\{onSessionCreated\}/);
+  assert.match(itemSource, /onSessionCreated\?: \(sessionId: string\) => void/);
+
+  const retryBody = itemSource.slice(
+    itemSource.indexOf('const retry = async () => {'),
+    itemSource.indexOf('const handleRegenerateClick')
+  );
+  assert.ok(retryBody.length > 0);
+  assert.equal((retryBody.match(/onSessionCreated/g) || []).length, 2);
+  assert.match(storeSource, /options\?\.onSessionCreated\?\.\(createdSessionId\)/);
+});
