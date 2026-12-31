@@ -3,7 +3,15 @@ import { create } from 'zustand';
 import { CANCEL_STREAM_GRACE_MS, ChatRequestError, requestCancelChatStream, requestChat } from '@/services/api/chat';
 import { ChatStreamError } from '@/utils/stream';
 import { appendQuotaNotice, isQuotaExhausted, QUOTA_EXHAUSTED_CODE } from '@/utils/quotaExhausted';
-import { isInvalidApiKey, INVALID_API_KEY_CODE, resolveChatFailureMessage } from '@/utils/invalidApiKey';
+import {
+  isInvalidApiKey,
+  INVALID_API_KEY_CODE,
+  resolveChatFailureMessage,
+  isRateLimited,
+  isModelUnavailable,
+  isTimeoutError,
+  isNetworkError
+} from '@/utils/invalidApiKey';
 import {
   requestSessionMessagesSessionId,
   type RequestSessionMessagesSessionIdResponse
@@ -589,7 +597,29 @@ export const useChatStore = create<ChatState>()((set, get) => {
           (isInvalidApiKey(error) ||
             (error instanceof ChatRequestError && error.code === INVALID_API_KEY_CODE) ||
             (error instanceof ChatStreamError && error.code === INVALID_API_KEY_CODE));
-        const failureMessage = resolveChatFailureMessage(reason, { quotaFailed, invalidKey });
+        const rateLimited = !aborted && !quotaFailed && !invalidKey && isRateLimited(error);
+        const modelUnavailable = !aborted && !quotaFailed && !invalidKey && !rateLimited && isModelUnavailable(error);
+        const timeoutFailed =
+          !aborted && !quotaFailed && !invalidKey && !rateLimited && !modelUnavailable && isTimeoutError(error);
+        const networkFailed =
+          !aborted &&
+          !quotaFailed &&
+          !invalidKey &&
+          !rateLimited &&
+          !modelUnavailable &&
+          !timeoutFailed &&
+          (isNetworkError(error) || reason === 'Failed to fetch');
+        const streamErrorCode =
+          error instanceof ChatStreamError ? error.code : error instanceof ChatRequestError ? error.code : undefined;
+        const failureMessage = resolveChatFailureMessage(reason, {
+          code: streamErrorCode,
+          quotaFailed,
+          invalidKey,
+          rateLimited,
+          modelUnavailable,
+          timeoutFailed,
+          networkFailed
+        });
         if (isRewrite) {
           if (aborted) {
             const current = get().messagesBySession[sessionKey] || [];
@@ -627,7 +657,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
                 ...state.streamBySession,
                 [sessionKey]: {
                   status: 'error',
-                  requestId: null,
+                  requestId,
                   error: failureMessage
                 }
               }
@@ -661,6 +691,32 @@ export const useChatStore = create<ChatState>()((set, get) => {
               }
             };
           });
+        } else if (!aborted) {
+          set((state) => {
+            const prev = state.messagesBySession[sessionKey] || [];
+            const next = [...prev];
+            let found = false;
+            for (let i = next.length - 1; i >= 0; i -= 1) {
+              const msg = next[i];
+              if (msg.role === 'assistant' && msg.requestId === requestId) {
+                if (!msg.content?.trim() && !msg.reasoning?.trim()) {
+                  next[i] = { ...msg, content: failureMessage };
+                }
+                found = true;
+                break;
+              }
+            }
+            if (!found) {
+              next.push({ role: 'assistant', content: failureMessage, localId: assistantLocalId, requestId });
+            }
+            return {
+              ...state,
+              messagesBySession: {
+                ...state.messagesBySession,
+                [sessionKey]: next
+              }
+            };
+          });
         } else {
           removeEmptyAssistant();
         }
@@ -677,7 +733,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
             nextMessagesBySession[createdSessionId] = draftMessages;
             nextStreamBySession[createdSessionId] = {
               status: 'error',
-              requestId: null,
+              requestId,
               error: failureMessage
             };
             return {
@@ -695,7 +751,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
               ...state.streamBySession,
               [sessionKey]: {
                 status: aborted ? 'stopped' : 'error',
-                requestId: null,
+                requestId: aborted ? null : requestId,
                 error: aborted ? null : failureMessage
               }
             }

@@ -17,22 +17,32 @@ const COPY_FEEDBACK_MS = 1600;
 
 const ReasoningBlock = ({ text, generating }: { text: string; generating: boolean }) => {
   const [expanded, setExpanded] = useState(generating);
+  const [elapsed, setElapsed] = useState(0);
   const manualRef = useRef(false);
   const prevGeneratingRef = useRef(generating);
+  const startRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (generating && !prevGeneratingRef.current) {
-      manualRef.current = false;
-      setExpanded(true);
-    } else if (!generating && prevGeneratingRef.current) {
+    if (generating) {
+      if (startRef.current === null) startRef.current = Date.now();
+      if (!prevGeneratingRef.current) {
+        manualRef.current = false;
+        setExpanded(true);
+      }
+    } else if (prevGeneratingRef.current && startRef.current !== null) {
+      const seconds = Math.max(1, Math.round((Date.now() - startRef.current) / 1000));
+      setElapsed(seconds);
       if (!manualRef.current) setExpanded(false);
+      startRef.current = null;
     }
     prevGeneratingRef.current = generating;
   }, [generating]);
 
+  const label = generating ? '思考中…' : elapsed > 0 ? `已思考 ${elapsed} 秒` : '思考过程';
+
   return (
     <details className="message-reasoning" open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary onClick={() => (manualRef.current = true)}>思考过程</summary>
+      <summary onClick={() => (manualRef.current = true)}>{label}</summary>
       <div className="message-reasoning-body">{text}</div>
     </details>
   );
@@ -58,6 +68,8 @@ const MsgItem = ({
   const stopSessionStream = useChatStore((state) => state.stopSessionStream);
   const streaming = stream?.status === 'streaming';
   const generating = streaming && Boolean(msg.requestId) && msg.requestId === stream?.requestId;
+  const streamError = !streaming && stream?.status === 'error' ? stream?.error : null;
+  const isFailedMessage = Boolean(streamError && msg.requestId && msg.requestId === stream?.requestId);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(msg.content || '');
   const [busy, setBusy] = useState(false);
@@ -75,7 +87,7 @@ const MsgItem = ({
   const failureNotice = !isUser && isQuotaExhaustedNotice(msg.content);
   const canRewrite = Boolean(sessionId) && isPersistedMessageId(msg.id) && !streaming && !busy;
   const canEdit = isUser && canRewrite;
-  const canRegenerate = !isUser && canRewrite && !generating;
+  const canRegenerate = !isUser && canRewrite && !generating && !isFailedMessage;
   const canCopyAssistant = !isUser && !generating && Boolean(msg.content?.trim());
   const isEditing = editing && !streaming && !generating;
 
@@ -106,6 +118,36 @@ const MsgItem = ({
         regenerateAssistantMessageId: msg.id,
         onSessionUpdated
       });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const retry = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (sessionId && isPersistedMessageId(msg.id)) {
+        await sendMessage(sessionId, '', modelId, ResponseFormatType.MARKDOWN, {
+          regenerateAssistantMessageId: msg.id,
+          onSessionUpdated
+        });
+      } else {
+        const messages = useChatStore.getState().messagesBySession[sessionKey] || [];
+        const index = messages.findIndex((item) => item.localId === msg.localId || item.id === msg.id);
+        let lastUserContent = '';
+        for (let i = (index >= 0 ? index : messages.length) - 1; i >= 0; i -= 1) {
+          if (messages[i].role === 'user' && messages[i].content?.trim()) {
+            lastUserContent = messages[i].content.trim();
+            break;
+          }
+        }
+        if (lastUserContent) {
+          await sendMessage(sessionId, lastUserContent, modelId, ResponseFormatType.MARKDOWN, {
+            onSessionUpdated
+          });
+        }
+      }
     } finally {
       setBusy(false);
     }
@@ -230,6 +272,17 @@ const MsgItem = ({
                   onClick={handleRegenerateClick}>
                   <ReloadOutlined />
                   <span>重新生成</span>
+                </button>
+              ) : null}
+              {isFailedMessage ? (
+                <button
+                  type="button"
+                  className="message-item__action message-item__action--primary"
+                  aria-label="一键重试"
+                  disabled={busy}
+                  onClick={() => void retry()}>
+                  <ReloadOutlined />
+                  <span>一键重试</span>
                 </button>
               ) : null}
             </div>

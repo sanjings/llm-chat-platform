@@ -7,7 +7,7 @@ import {
   SafetyCertificateOutlined,
   SettingOutlined
 } from '@ant-design/icons';
-import { Button, Form, Input, Modal, Typography, message, type FormInstance } from 'antd';
+import { App as AntdApp, Button, Form, Input, Modal, Typography, type FormInstance } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ThemeSwitch from '@/components/ThemeSwitch';
@@ -98,6 +98,7 @@ export default function SettingsPage() {
   const location = useLocation();
   const narrowLayout = useNarrowLayout();
   const returnPath = resolveSettingsReturnPath(location.state);
+  const { message } = AntdApp.useApp();
   const [activeSection, setActiveSection] = useState<SettingsSectionKey>('general');
   const contentRef = useRef<HTMLDivElement>(null);
   const providerKeySectionRef = useRef<HTMLElement>(null);
