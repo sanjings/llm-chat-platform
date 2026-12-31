@@ -23,6 +23,23 @@ export const isPersistedMessageId = (id: unknown): id is number =>
   typeof id === 'number' && Number.isInteger(id) && id > 0;
 
 /**
+ * 把失败时后端已落库的助手消息 ID 补到本轮本地助手气泡上。
+ * 只处理匹配 requestId 且尚未落库的助手消息；无有效 ID 或无匹配消息时返回 null。
+ */
+export function attachSavedAssistantId<T extends RewriteMessage>(
+  messages: readonly T[],
+  requestId: string,
+  assistantMessageId: number | null | undefined
+): T[] | null {
+  if (!isPersistedMessageId(assistantMessageId)) return null;
+  const index = messages.findIndex(
+    (item) => item.role === 'assistant' && item.requestId === requestId && !isPersistedMessageId(item.id)
+  );
+  if (index < 0) return null;
+  return messages.map((item, i) => (i === index ? { ...item, id: assistantMessageId } : item));
+}
+
+/**
  * 定位尚未落库的一键重试：找到失败助手消息及其之前的用户消息。
  * 只在标识存在时按 localId / 有效 id / requestId 匹配，避免两个本地消息 id 同为 undefined 时误命中，
  * 从而跳过当前轮、错发更早的历史问题或找不到用户消息。

@@ -22,6 +22,7 @@ import {
   applyEditUserMessage,
   applyRegenerateAssistant,
   assignPersistedMessageIds,
+  attachSavedAssistantId,
   hasRewritePartialContent,
   resolveLocalRetryTurn,
   resolveRewriteMessagesAfterStreamEnd,
@@ -606,6 +607,24 @@ export const useChatStore = create<ChatState>()((set, get) => {
           (error instanceof DOMException && error.name === 'AbortError') ||
           (error instanceof Error && error.name === 'AbortError');
         const reason = error instanceof Error ? error.message : '请求失败';
+        const savedAssistantMessageId =
+          !isRewrite && (error instanceof ChatRequestError || error instanceof ChatStreamError)
+            ? error.assistantMessageId
+            : null;
+        if (savedAssistantMessageId) {
+          set((state) => {
+            const prev = state.messagesBySession[sessionKey] || [];
+            const nextMessages = attachSavedAssistantId(prev, requestId, savedAssistantMessageId);
+            if (!nextMessages) return state;
+            return {
+              ...state,
+              messagesBySession: {
+                ...state.messagesBySession,
+                [sessionKey]: nextMessages
+              }
+            };
+          });
+        }
         const quotaFailed =
           !aborted &&
           (isQuotaExhausted(error) ||

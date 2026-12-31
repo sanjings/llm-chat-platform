@@ -608,11 +608,23 @@ export class ChatService {
     }
   }
 
-  async saveAssistantMsg(userId: string, sessionId: string, content: string, reasoning?: string) {
+  async saveAssistantMsg(
+    userId: string,
+    sessionId: string,
+    content: string,
+    reasoning?: string
+  ): Promise<{ id: number } | null> {
     const text = content.trim();
     const thought = reasoning?.trim();
     // 有思考但没有正文时，思考也算已生成内容，要落库；两者都空才不写。
-    if (!text && !thought) return;
-    await this.sendMsg(userId, 'assistant', text, sessionId, thought ? { reasoning: thought } : undefined);
+    if (!text && !thought) return null;
+    const saved = await this.sendMsg(
+      userId,
+      'assistant',
+      text,
+      sessionId,
+      thought ? { reasoning: thought } : undefined
+    );
+    return { id: saved.id };
   }
 }

@@ -13,6 +13,7 @@ type TestMessage = {
   content: string;
   localId?: string;
   requestId?: string;
+  reasoning?: string;
 };
 
 test('429 未分配 ID 的历史会话重试：定位本轮带文件问题，排除失败副本与错误', () => {
@@ -114,4 +115,52 @@ test('首问失败重试成功后复用普通发送的建会话回调，自动�
   assert.ok(retryBody.length > 0);
   assert.equal((retryBody.match(/onSessionCreated/g) || []).length, 2);
   assert.match(storeSource, /options\?\.onSessionCreated\?\.\(createdSessionId\)/);
+});
+
+test('仅输出思考没有正文就失败时仍显示一键重试，不显示无效的复制与重新生成', () => {
+  const itemSource = readPortal('views/chat/components/Window/Message/Item.tsx');
+
+  assert.match(
+    itemSource,
+    /const isFailedMessage = Boolean\(streamError && msg\.requestId && msg\.requestId === stream\?\.requestId\);/
+  );
+  assert.match(itemSource, /const canCopyAssistant = !isUser && !generating && Boolean\(msg\.content\?\.trim\(\)\);/);
+  assert.match(itemSource, /const canRegenerate = !isUser && canRewrite && !generating && !isFailedMessage;/);
+
+  const actionBarCondition = itemSource.match(/\{!isUser && !generating && \(([^)]*)\) \? \(/);
+  assert.ok(actionBarCondition);
+  assert.match(actionBarCondition[1], /canCopyAssistant/);
+  assert.match(actionBarCondition[1], /canRegenerate/);
+  assert.match(actionBarCondition[1], /isFailedMessage/);
+  assert.match(itemSource, /aria-label="一键重试"/);
+  assert.match(itemSource, /disabled=\{busy\}/);
+});
+
+test('仅思考无正文的失败轮重试只重发一次原问并剔除失败副本，不重复上下文', () => {
+  const history: TestMessage[] = [
+    { id: 10, role: 'user', content: '上一问', localId: '10' },
+    { id: 11, role: 'assistant', content: '上一答', localId: '11' }
+  ];
+  const failedUser: TestMessage = { role: 'user', content: '本轮原问', localId: 'u-local' };
+  const failedAssistant: TestMessage = {
+    role: 'assistant',
+    content: '',
+    reasoning: '只输出了思考内容',
+    localId: 'a-local',
+    requestId: 'req-reasoning'
+  };
+
+  const turn = resolveLocalRetryTurn([...history, failedUser, failedAssistant], {
+    localId: failedAssistant.localId,
+    id: failedAssistant.id,
+    requestId: failedAssistant.requestId
+  });
+
+  assert.ok(turn);
+  assert.equal(turn.userContent, '本轮原问');
+  assert.deepEqual(turn.messages, history);
+  assert.equal(
+    turn.messages.some((item) => item.localId === 'u-local' || item.localId === 'a-local'),
+    false
+  );
 });

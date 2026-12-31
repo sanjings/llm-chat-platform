@@ -42,6 +42,8 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 const modelChunk = (content: string) =>
   Buffer.from(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
 
+const emptyDeltaChunk = () => Buffer.from(`data: ${JSON.stringify({ choices: [{ delta: {} }] })}\n\n`);
+
 const reasoningChunk = (text: string) =>
   Buffer.from(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: text } }] })}\n\n`);
 
@@ -306,6 +308,52 @@ describe('chat stream failure and interruption', () => {
     expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '先把思路想清楚');
     expect(response.text).not.toContain('event: error');
     expect(response.writableEnded).toBe(true);
+  });
+
+  it('includes the saved reasoning-only failure assistant id in the SSE error event', async () => {
+    const saveAssistantMsg = jest.fn().mockResolvedValue({ id: 8 });
+    const { controller, response, stream } = setup(saveAssistantMsg);
+    await start(controller, response);
+
+    stream.emit('data', reasoningChunk('只输出了推理内容'));
+    stream.emit('error', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
+    await tick();
+
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '只输出了推理内容');
+    expect(parseErrorEvents(response.text)).toEqual([
+      expect.objectContaining({ code: 'connection_closed', assistantMessageId: 8 })
+    ]);
+    expect(response.writableEnded).toBe(true);
+  });
+
+  it('omits assistantMessageId when no failure assistant was saved or saving failed', async () => {
+    const unsaved = setup();
+    await start(unsaved.controller, unsaved.response);
+    unsaved.stream.emit('data', emptyDeltaChunk());
+    unsaved.stream.emit('error', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
+    await tick();
+
+    expect(unsaved.saveAssistantMsg).not.toHaveBeenCalled();
+    expect(parseErrorEvents(unsaved.response.text)).toEqual([expect.objectContaining({ code: 'connection_closed' })]);
+    expect(parseErrorEvents(unsaved.response.text)[0]).not.toHaveProperty('assistantMessageId');
+
+    const failingSave = jest.fn().mockRejectedValue(new Error('database unavailable'));
+    const failed = setup(failingSave);
+    await start(failed.controller, failed.response);
+    failed.stream.emit('data', reasoningChunk('推理内容'));
+    failed.stream.emit('error', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
+    await tick();
+
+    const events = parseErrorEvents(failed.response.text);
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'connection_closed' }),
+        expect.objectContaining({ code: 'save_failed' })
+      ])
+    );
+    for (const event of events) {
+      expect(event).not.toHaveProperty('assistantMessageId');
+    }
   });
 
   it('saves reasoning-only answers when the client disconnects without any content', async () => {

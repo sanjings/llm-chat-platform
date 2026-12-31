@@ -16,16 +16,23 @@ export class ChatRequestError extends Error {
   readonly code?: string;
   readonly sessionId?: string | null;
   readonly keySource?: 'user' | 'platform';
+  readonly assistantMessageId?: number | null;
 
   constructor(
     message: string,
-    options?: { code?: string; sessionId?: string | null; keySource?: 'user' | 'platform' }
+    options?: {
+      code?: string;
+      sessionId?: string | null;
+      keySource?: 'user' | 'platform';
+      assistantMessageId?: number | null;
+    }
   ) {
     super(message);
     this.name = 'ChatRequestError';
     this.code = options?.code;
     this.sessionId = options?.sessionId;
     this.keySource = options?.keySource;
+    this.assistantMessageId = options?.assistantMessageId;
   }
 }
 
@@ -111,6 +118,7 @@ export async function requestChat(
       (error instanceof Error && error.name === 'AbortError');
     if (aborted || error instanceof ChatRequestError) throw error;
     const code = error instanceof ChatStreamError ? error.code : undefined;
+    const assistantMessageId = error instanceof ChatStreamError ? error.assistantMessageId : undefined;
     const raw = error instanceof Error && error.message ? error.message : '请求失败';
     const message = resolveChatFailureMessage(raw, { code, keySource });
     throw new ChatRequestError(message, {
@@ -118,7 +126,8 @@ export async function requestChat(
         code ||
         (isQuotaExhausted(raw) ? QUOTA_EXHAUSTED_CODE : isInvalidApiKey(raw) ? INVALID_API_KEY_CODE : undefined),
       sessionId: nextSessionId,
-      keySource
+      keySource,
+      assistantMessageId
     });
   }
   return { sessionId: nextSessionId };

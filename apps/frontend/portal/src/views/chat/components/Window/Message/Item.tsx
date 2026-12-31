@@ -417,7 +417,7 @@ const MsgItem = ({
                 </button>
               </div>
             ) : null}
-            {!isUser && !generating && (canCopyAssistant || canRegenerate) ? (
+            {!isUser && !generating && (canCopyAssistant || canRegenerate || isFailedMessage) ? (
               <div className="message-item__actions message-item__actions--assistant">
                 {canCopyAssistant ? (
                   <button
