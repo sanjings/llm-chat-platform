@@ -16,7 +16,7 @@ import {
   SearchOutlined
 } from '@ant-design/icons';
 import { App as AntdApp, Button, Checkbox, Dropdown, Input, Modal, Tooltip } from 'antd';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useNarrowLayout } from '@/hooks/useNarrowLayout';
 import {
@@ -120,6 +120,7 @@ export default function SessionBox({
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const [renameGroupValue, setRenameGroupValue] = useState('');
   const [groupRenameError, setGroupRenameError] = useState('');
+  const [groupRenameSubmitting, setGroupRenameSubmitting] = useState(false);
   const [colorPickerGroupId, setColorPickerGroupId] = useState<string | null>(null);
   const [deleteGroupTarget, setDeleteGroupTarget] = useState<SessionGroupItem | null>(null);
   const [deletingGroup, setDeletingGroup] = useState(false);
@@ -243,19 +244,24 @@ export default function SessionBox({
       setNewGroupError('已有同名分组');
       return;
     }
-    const res = await requestSessionGroupCreate(name, newGroupColor);
-    if (res.code === ApiResponseCode.SUCCESS) {
-      setNewGroupOpen(false);
-      setNewGroupName('');
-      setNewGroupError('');
-      await fetchGroups();
-      message.success('分组已创建');
-    } else {
-      message.error(res.message || '创建分组失败');
+    try {
+      const res = await requestSessionGroupCreate(name, newGroupColor);
+      if (res.code === ApiResponseCode.SUCCESS) {
+        setNewGroupOpen(false);
+        setNewGroupName('');
+        setNewGroupError('');
+        await fetchGroups();
+        message.success('分组已创建');
+      } else {
+        message.error(res.message || '创建分组失败');
+      }
+    } catch {
+      message.error('创建分组失败');
     }
   };
 
   const handleRenameGroupCommit = async (group: SessionGroupItem) => {
+    if (groupRenameSubmitting) return;
     const name = renameGroupValue.trim();
     if (!name) {
       setGroupRenameError('分组名称不能为空');
@@ -269,24 +275,33 @@ export default function SessionBox({
       setGroupRenameError('已有同名分组');
       return;
     }
-    const res = await requestSessionGroupUpdate(group.id, { name });
-    if (res.code === ApiResponseCode.SUCCESS) {
-      setRenamingGroupId(null);
-      setGroupRenameError('');
-      await fetchGroups();
-      message.success('已重命名');
-    } else {
-      message.error(res.message || '重命名失败');
+    setGroupRenameSubmitting(true);
+    try {
+      const res = await requestSessionGroupUpdate(group.id, { name });
+      if (res.code === ApiResponseCode.SUCCESS) {
+        setRenamingGroupId(null);
+        setGroupRenameError('');
+        await fetchGroups();
+        message.success('已重命名');
+      } else {
+        message.error(res.message || '重命名失败');
+      }
+    } finally {
+      setGroupRenameSubmitting(false);
     }
   };
 
   const handleChangeGroupColor = async (group: SessionGroupItem, color: SessionGroupColor) => {
-    const res = await requestSessionGroupUpdate(group.id, { color });
-    if (res.code === ApiResponseCode.SUCCESS) {
-      setColorPickerGroupId(null);
-      await fetchGroups();
-    } else {
-      message.error(res.message || '换色失败');
+    try {
+      const res = await requestSessionGroupUpdate(group.id, { color });
+      if (res.code === ApiResponseCode.SUCCESS) {
+        setColorPickerGroupId(null);
+        await fetchGroups();
+      } else {
+        message.error(res.message || '换色失败');
+      }
+    } catch {
+      message.error('换色失败');
     }
   };
 
@@ -294,14 +309,18 @@ export default function SessionBox({
     if (!deleteGroupTarget) return;
     setDeletingGroup(true);
     try {
-      const res = await requestSessionGroupDelete(deleteGroupTarget.id);
-      if (res.code === ApiResponseCode.SUCCESS) {
-        message.success('分组已删除，会话已回到最近');
-        setDeleteGroupTarget(null);
-        await fetchGroups();
-        resetList();
-      } else {
-        message.error(res.message || '删除分组失败');
+      try {
+        const res = await requestSessionGroupDelete(deleteGroupTarget.id);
+        if (res.code === ApiResponseCode.SUCCESS) {
+          message.success('分组已删除，会话已回到未分组');
+          setDeleteGroupTarget(null);
+          await fetchGroups();
+          resetList();
+        } else {
+          message.error(res.message || '删除分组失败');
+        }
+      } catch {
+        message.error('删除分组失败');
       }
     } finally {
       setDeletingGroup(false);
@@ -309,13 +328,17 @@ export default function SessionBox({
   };
 
   const handleMoveSessionToGroup = async (sessionId: string, groupId: string | null) => {
-    const res = await requestSessionMoveToGroup(sessionId, groupId);
-    if (res.code === ApiResponseCode.SUCCESS) {
-      message.success(groupId ? '已移入分组' : '已移出分组');
-      resetList();
-      await fetchGroups();
-    } else {
-      message.error(res.message || '移动失败');
+    try {
+      const res = await requestSessionMoveToGroup(sessionId, groupId);
+      if (res.code === ApiResponseCode.SUCCESS) {
+        message.success(groupId ? '已移入分组' : '已移出分组');
+        resetList();
+        await fetchGroups();
+      } else {
+        message.error(res.message || '移动失败');
+      }
+    } catch {
+      message.error('移动失败');
     }
   };
 
@@ -694,35 +717,37 @@ export default function SessionBox({
           const groupSessions = state.list.filter((item) => item.groupId === group.id && !isSessionPinned(item));
           const collapsed = collapsedGroupIds.has(group.id);
           return (
-            <li key={group.id} className="session-group">
-              <div
-                className="session-group-header"
-                onClick={() => toggleGroupCollapse(group.id)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  height: 30,
-                  padding: '0 8px',
-                  cursor: 'pointer'
-                }}>
+            <Fragment key={group.id}>
+              <li
+                className="session-list-group session-group-header"
+                style={{ cursor: 'pointer' }}
+                onClick={() => toggleGroupCollapse(group.id)}>
                 {collapsed ? (
-                  <RightOutlined style={{ fontSize: 12, color: 'var(--faint)' }} />
+                  <RightOutlined style={{ fontSize: 12, color: 'var(--text-tertiary)' }} />
                 ) : (
-                  <DownOutlined style={{ fontSize: 12, color: 'var(--faint)' }} />
+                  <DownOutlined style={{ fontSize: 12, color: 'var(--text-tertiary)' }} />
                 )}
                 <FolderOutlined style={{ color: GROUP_COLOR_MAP[group.color] || group.color, fontSize: 16 }} />
                 {renamingGroupId === group.id ? (
                   <input
                     autoFocus
                     value={renameGroupValue}
+                    onClick={(e) => e.stopPropagation()}
                     onChange={(e) => {
                       setRenameGroupValue(e.target.value);
                       setGroupRenameError('');
                     }}
-                    onBlur={() => void handleRenameGroupCommit(group)}
+                    onBlur={() => {
+                      if (!groupRenameSubmitting) void handleRenameGroupCommit(group);
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') void handleRenameGroupCommit(group);
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (!groupRenameSubmitting) {
+                          setGroupRenameSubmitting(true);
+                          void handleRenameGroupCommit(group).finally(() => setGroupRenameSubmitting(false));
+                        }
+                      }
                       if (e.key === 'Escape') {
                         setRenamingGroupId(null);
                         setGroupRenameError('');
@@ -736,7 +761,7 @@ export default function SessionBox({
                     {group.name}
                   </span>
                 )}
-                <span className="session-group-count" style={{ fontSize: 11, color: 'var(--faint)' }}>
+                <span className="session-group-count" style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>
                   {groupSessions.length}
                 </span>
                 <Dropdown
@@ -783,16 +808,21 @@ export default function SessionBox({
                     <MoreOutlined style={{ fontSize: 16 }} />
                   </div>
                 </Dropdown>
-              </div>
+              </li>
               {groupRenameError && renamingGroupId === group.id ? (
-                <div
+                <li
                   className="session-group-error"
-                  style={{ fontSize: 11, color: 'var(--danger)', padding: '2px 10px 4px 32px' }}>
+                  style={{
+                    fontSize: 11,
+                    color: 'var(--danger-color)',
+                    padding: '2px 10px 4px 32px',
+                    listStyle: 'none'
+                  }}>
                   {groupRenameError}
-                </div>
+                </li>
               ) : null}
               {colorPickerGroupId === group.id ? (
-                <div className="session-group-colors" style={{ display: 'flex', gap: 6, padding: '4px 10px 8px 32px' }}>
+                <li style={{ listStyle: 'none', padding: '4px 10px 8px 32px', display: 'flex', gap: 6 }}>
                   {GROUP_COLOR_OPTIONS.map((c) => (
                     <button
                       key={c}
@@ -802,28 +832,33 @@ export default function SessionBox({
                         width: 16,
                         height: 16,
                         borderRadius: '50%',
-                        border: c === group.color ? '2px solid var(--text)' : '1px solid var(--line)',
+                        border: c === group.color ? '2px solid var(--app-text)' : '1px solid var(--border-subtle)',
                         background: GROUP_COLOR_MAP[c],
                         cursor: 'pointer'
                       }}
                       aria-label={c}
                     />
                   ))}
-                </div>
+                </li>
               ) : null}
-              {!collapsed ? (
-                <>
-                  {groupSessions.length === 0 ? (
-                    <li
-                      className="session-group-empty"
-                      style={{ color: 'var(--faint)', padding: '4px 10px 4px 32px', fontSize: 12 }}>
-                      拖入或通过会话菜单移入
-                    </li>
-                  ) : null}
-                  {groupSessions.map(renderSessionItem)}
-                </>
-              ) : null}
-            </li>
+              {!collapsed
+                ? groupSessions.length === 0
+                  ? [
+                      <li
+                        key={`${group.id}-empty`}
+                        className="session-group-empty"
+                        style={{
+                          color: 'var(--text-tertiary)',
+                          padding: '4px 10px 4px 32px',
+                          fontSize: 12,
+                          listStyle: 'none'
+                        }}>
+                        通过会话菜单移入
+                      </li>
+                    ]
+                  : groupSessions.map(renderSessionItem)
+                : null}
+            </Fragment>
           );
         })}
 
@@ -910,7 +945,7 @@ export default function SessionBox({
           status={newGroupError ? 'error' : undefined}
         />
         {newGroupError ? (
-          <div style={{ color: 'var(--danger)', fontSize: 12, marginTop: 4 }}>{newGroupError}</div>
+          <div style={{ color: 'var(--danger-color)', fontSize: 12, marginTop: 4 }}>{newGroupError}</div>
         ) : null}
         <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
           {GROUP_COLOR_OPTIONS.map((c) => (
@@ -922,7 +957,7 @@ export default function SessionBox({
                 width: 24,
                 height: 24,
                 borderRadius: '50%',
-                border: c === newGroupColor ? '2px solid var(--text)' : '1px solid var(--line)',
+                border: c === newGroupColor ? '2px solid var(--app-text)' : '1px solid var(--border-subtle)',
                 background: GROUP_COLOR_MAP[c],
                 cursor: 'pointer'
               }}
@@ -946,7 +981,7 @@ export default function SessionBox({
           {deleteGroupTarget
             ? state.list.filter((i) => i.groupId === deleteGroupTarget.id && !isSessionPinned(i)).length
             : 0}{' '}
-          个会话不会被删除，将回到「最近」。
+          个会话不会被删除，将回到「未分组」。
         </p>
       </Modal>
 
