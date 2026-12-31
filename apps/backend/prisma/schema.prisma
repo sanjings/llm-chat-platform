@@ -23,11 +23,15 @@ model Session {
   pinnedAt    DateTime?
   /** 本会话的系统提示词（可选），调用 LLM 时注入为 system 消息，上限 2000 字 */
   systemPrompt String? @db.Text
+  /** 所属分组 ID；为空表示未分组；删除分组时自动置空 */
+  groupId     String?
+  group       SessionGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
   createTime  DateTime  @default(now())
   updateTime  DateTime  @updatedAt
 
   @@index([userId, updateTime])
   @@index([userId, pinnedAt, createTime])
+  @@index([userId, groupId])
 }
 
 enum Role {
@@ -46,6 +50,7 @@ model User {
   /** 当前账号保存的个人默认模型 ID；未设置时为 null，新会话回退到部署系统默认 */
   defaultModelId String?
   sessions       Session[]
+  sessionGroups  SessionGroup[]
   providerKeys   UserProviderKey[]
   createTime     DateTime  @default(now())
   updateTime     DateTime  @updatedAt
@@ -65,6 +70,24 @@ model UserProviderKey {
 
   @@unique([userId, provider])
   @@index([userId])
+}
+
+model SessionGroup {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /** 分组名称，上限 20 字 */
+  name       String    @db.VarChar(20)
+  /** 预设色键（blue/amber/green/rose/violet） */
+  color      String    @db.VarChar(20)
+  /** 排序序号 */
+  sortOrder  Int       @default(0)
+  sessions   Session[]
+  createTime DateTime  @default(now())
+  updateTime DateTime  @updatedAt
+
+  @@index([userId, sortOrder])
+  @@index([userId, name])
 }
 
 model Message {
