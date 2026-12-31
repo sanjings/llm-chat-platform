@@ -13,8 +13,48 @@ export type RewriteMessage = {
 
 export const REGENERATE_EARLIER_CONFIRM_CONTENT = '重新生成该条回复将删除其后的所有对话内容，是否继续？';
 
+export type RetryLocalTarget = {
+  localId?: string;
+  id?: number;
+  requestId?: string;
+};
+
 export const isPersistedMessageId = (id: unknown): id is number =>
   typeof id === 'number' && Number.isInteger(id) && id > 0;
+
+/**
+ * 定位尚未落库的一键重试：找到失败助手消息及其之前的用户消息。
+ * 只在标识存在时按 localId / 有效 id / requestId 匹配，避免两个本地消息 id 同为 undefined 时误命中，
+ * 从而跳过当前轮、错发更早的历史问题或找不到用户消息。
+ * 返回本次原用户内容（含文件标记），以及移除失败用户副本与错误助手气泡后的历史。
+ */
+export function resolveLocalRetryTurn<T extends RewriteMessage>(
+  messages: readonly T[],
+  failed: RetryLocalTarget
+): { userContent: string; messages: T[] } | null {
+  let assistantIndex = -1;
+  if (failed.localId) {
+    assistantIndex = messages.findIndex((item) => item.role === 'assistant' && item.localId === failed.localId);
+  }
+  if (assistantIndex < 0 && isPersistedMessageId(failed.id)) {
+    assistantIndex = messages.findIndex((item) => item.role === 'assistant' && item.id === failed.id);
+  }
+  if (assistantIndex < 0 && failed.requestId) {
+    assistantIndex = messages.findIndex((item) => item.role === 'assistant' && item.requestId === failed.requestId);
+  }
+  if (assistantIndex < 0) return null;
+
+  for (let i = assistantIndex - 1; i >= 0; i -= 1) {
+    const item = messages[i];
+    if (item.role === 'user' && item.content?.trim()) {
+      return {
+        userContent: item.content.trim(),
+        messages: messages.filter((_, index) => index !== i && index !== assistantIndex)
+      };
+    }
+  }
+  return null;
+}
 
 /** 判断指定助手消息之后是否仍有后续对话消息。 */
 export function hasFollowingMessages<T extends RewriteMessage>(

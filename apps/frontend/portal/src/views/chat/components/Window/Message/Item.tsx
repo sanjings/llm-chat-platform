@@ -181,27 +181,21 @@ const MsgItem = ({
           systemPrompt ?? undefined
         );
       } else {
-        const messages = useChatStore.getState().messagesBySession[sessionKey] || [];
-        const index = messages.findIndex((item) => item.localId === msg.localId || item.id === msg.id);
-        let lastUserContent = '';
-        for (let i = (index >= 0 ? index : messages.length) - 1; i >= 0; i -= 1) {
-          if (messages[i].role === 'user' && messages[i].content?.trim()) {
-            lastUserContent = messages[i].content.trim();
-            break;
-          }
-        }
-        if (lastUserContent) {
-          await sendMessage(
-            sessionId,
-            lastUserContent,
-            modelId,
-            ResponseFormatType.MARKDOWN,
-            {
-              onSessionUpdated
+        await sendMessage(
+          sessionId,
+          '',
+          modelId,
+          ResponseFormatType.MARKDOWN,
+          {
+            retryFailedLocal: {
+              localId: msg.localId,
+              id: msg.id,
+              requestId: msg.requestId
             },
-            systemPrompt ?? undefined
-          );
-        }
+            onSessionUpdated
+          },
+          systemPrompt ?? undefined
+        );
       }
     } finally {
       setBusy(false);
