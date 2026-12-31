@@ -1,4 +1,4 @@
-import { requestGet, requestPost, requestPut } from '@/services/request';
+import { requestDelete, requestGet, requestPost, requestPut } from '@/services/request';
 import type { RequestSessionListResponse } from '@/services/swagger/session';
 
 export type SessionItem = RequestSessionListResponse['list'][number] & {
@@ -6,6 +6,8 @@ export type SessionItem = RequestSessionListResponse['list'][number] & {
   pinnedAt?: string | null;
   /** 会话系统提示词；空表示未设置 */
   systemPrompt?: string | null;
+  /** 所属分组 ID；空表示未分组 */
+  groupId?: string | null;
 };
 
 /** 更新会话系统提示词（传空或 null 清除）。 */
@@ -36,3 +38,39 @@ export const requestSessionPin = (id: string, pinned: boolean) =>
 /** 批量删除当前用户的多个会话（后端校验归属权）。 */
 export const requestBatchDeleteSessions = (ids: string[]) =>
   requestPost<BatchDeleteSessionsResponse>('/api/session/batch-delete', { ids });
+
+export type SessionGroupColor = 'blue' | 'amber' | 'green' | 'rose' | 'violet';
+
+export type SessionGroupItem = {
+  id: string;
+  userId: string;
+  name: string;
+  color: SessionGroupColor | string;
+  sortOrder: number;
+  createTime: string;
+  updateTime: string;
+};
+
+export const SESSION_GROUP_COLORS: SessionGroupColor[] = ['blue', 'amber', 'green', 'rose', 'violet'];
+
+/** 当前用户的会话分组列表。 */
+export const requestSessionGroupList = () => requestGet<SessionGroupItem[]>('/api/session/group/list');
+
+/** 新建会话分组。 */
+export const requestSessionGroupCreate = (name: string, color: string) =>
+  requestPost<SessionGroupItem>('/api/session/group/create', { name, color });
+
+/** 重命名或更换分组颜色。 */
+export const requestSessionGroupUpdate = (id: string, payload: { name?: string; color?: string }) =>
+  requestPost<SessionGroupItem>('/api/session/group/update', { id, ...payload });
+
+/** 删除分组（仅解散，不删除会话）。 */
+export const requestSessionGroupDelete = (id: string) =>
+  requestDelete(`/api/session/group/delete/${encodeURIComponent(id)}`);
+
+/** 将已有会话移入/移出分组（groupId 为空表示移出）。 */
+export const requestSessionMoveToGroup = (sessionId: string, groupId: string | null) =>
+  requestPut<SessionItem>(`/api/session/${encodeURIComponent(sessionId)}/group`, { groupId });
+
+export const requestSessionGroupMoveSession = (sessionId: string, groupId: string | null) =>
+  requestPost<SessionItem>('/api/session/group/move-session', { sessionId, groupId });
