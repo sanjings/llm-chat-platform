@@ -1,21 +1,35 @@
 import {
+  BgColorsOutlined,
   CheckSquareOutlined,
   DeleteOutlined,
+  DownOutlined,
+  EditOutlined,
   EllipsisOutlined,
+  FolderOutlined,
   FormOutlined,
+  MoreOutlined,
   PlusCircleOutlined,
+  PlusOutlined,
   PushpinFilled,
   PushpinOutlined,
+  RightOutlined,
   SearchOutlined
 } from '@ant-design/icons';
 import { App as AntdApp, Button, Checkbox, Dropdown, Input, Modal, Tooltip } from 'antd';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useNarrowLayout } from '@/hooks/useNarrowLayout';
 import {
   requestBatchDeleteSessions,
+  requestSessionGroupCreate,
+  requestSessionGroupDelete,
+  requestSessionGroupList,
+  requestSessionGroupUpdate,
   requestSessionListPage,
+  requestSessionMoveToGroup,
   requestSessionPin,
+  type SessionGroupColor,
+  type SessionGroupItem,
   type SessionItem
 } from '@/services/api/session';
 import { ApiResponseCode } from '@/services/request';
@@ -46,6 +60,16 @@ import './index.scss';
 
 /** 距底部多少像素开始预取下一页，避免滚动到底才发请求产生空档。 */
 const LOAD_NEXT_THRESHOLD = 48;
+
+const GROUP_COLOR_MAP: Record<string, string> = {
+  blue: '#2E64C7',
+  amber: '#B7791F',
+  green: '#2F8F65',
+  rose: '#B5476B',
+  violet: '#7A5BC4'
+};
+
+const GROUP_COLOR_OPTIONS: SessionGroupColor[] = ['blue', 'amber', 'green', 'rose', 'violet'];
 
 export default function SessionBox({
   listVersion,
@@ -85,6 +109,25 @@ export default function SessionBox({
   const [keywordInput, setKeywordInput] = useState('');
   const [appliedKeyword, setAppliedKeyword] = useState('');
   const keywordRef = useRef('');
+  const [groups, setGroups] = useState<SessionGroupItem[]>([]);
+  const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem('vento-collapsed-groups') || '[]'));
+    } catch {
+      return new Set();
+    }
+  });
+  const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
+  const [renameGroupValue, setRenameGroupValue] = useState('');
+  const [groupRenameError, setGroupRenameError] = useState('');
+  const [groupRenameSubmitting, setGroupRenameSubmitting] = useState(false);
+  const [colorPickerGroupId, setColorPickerGroupId] = useState<string | null>(null);
+  const [deleteGroupTarget, setDeleteGroupTarget] = useState<SessionGroupItem | null>(null);
+  const [deletingGroup, setDeletingGroup] = useState(false);
+  const [newGroupOpen, setNewGroupOpen] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newGroupColor, setNewGroupColor] = useState<SessionGroupColor>('blue');
+  const [newGroupError, setNewGroupError] = useState('');
 
   const captureScrollTop = useCallback(() => {
     scrollTopBeforeAppend.current = listRef.current?.scrollTop ?? 0;
@@ -154,12 +197,150 @@ export default function SessionBox({
     };
   }, [fillViewportIfPossible]);
 
+  const fetchGroups = useCallback(async () => {
+    const res = await requestSessionGroupList();
+    if (res.code === ApiResponseCode.SUCCESS) {
+      setGroups(res.data || []);
+    }
+  }, []);
+
   const resetList = useCallback(() => {
     shouldRestoreScroll.current = false;
     detailCache.current = {};
     if (listRef.current) listRef.current.scrollTop = 0;
     void pagerRef.current?.reset();
+    void fetchGroups();
+  }, [fetchGroups]);
+
+  useEffect(() => {
+    void fetchGroups();
+  }, [fetchGroups]);
+
+  const toggleGroupCollapse = useCallback((id: string) => {
+    setCollapsedGroupIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try {
+        localStorage.setItem('vento-collapsed-groups', JSON.stringify([...next]));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
   }, []);
+
+  const handleCreateGroup = async () => {
+    const name = newGroupName.trim();
+    if (!name) {
+      setNewGroupError('分组名称不能为空');
+      return;
+    }
+    if (name.length > 20) {
+      setNewGroupError('分组名称不能超过 20 字');
+      return;
+    }
+    if (groups.some((g) => g.name === name)) {
+      setNewGroupError('已有同名分组');
+      return;
+    }
+    try {
+      const res = await requestSessionGroupCreate(name, newGroupColor);
+      if (res.code === ApiResponseCode.SUCCESS) {
+        setNewGroupOpen(false);
+        setNewGroupName('');
+        setNewGroupError('');
+        await fetchGroups();
+        message.success('分组已创建');
+      } else {
+        message.error(res.message || '创建分组失败');
+      }
+    } catch {
+      message.error('创建分组失败');
+    }
+  };
+
+  const handleRenameGroupCommit = async (group: SessionGroupItem) => {
+    if (groupRenameSubmitting) return;
+    const name = renameGroupValue.trim();
+    if (!name) {
+      setGroupRenameError('分组名称不能为空');
+      return;
+    }
+    if (name.length > 20) {
+      setGroupRenameError('分组名称不能超过 20 字');
+      return;
+    }
+    if (groups.some((g) => g.id !== group.id && g.name === name)) {
+      setGroupRenameError('已有同名分组');
+      return;
+    }
+    setGroupRenameSubmitting(true);
+    try {
+      const res = await requestSessionGroupUpdate(group.id, { name });
+      if (res.code === ApiResponseCode.SUCCESS) {
+        setRenamingGroupId(null);
+        setGroupRenameError('');
+        await fetchGroups();
+        message.success('已重命名');
+      } else {
+        message.error(res.message || '重命名失败');
+      }
+    } finally {
+      setGroupRenameSubmitting(false);
+    }
+  };
+
+  const handleChangeGroupColor = async (group: SessionGroupItem, color: SessionGroupColor) => {
+    try {
+      const res = await requestSessionGroupUpdate(group.id, { color });
+      if (res.code === ApiResponseCode.SUCCESS) {
+        setColorPickerGroupId(null);
+        await fetchGroups();
+      } else {
+        message.error(res.message || '换色失败');
+      }
+    } catch {
+      message.error('换色失败');
+    }
+  };
+
+  const handleDeleteGroup = async () => {
+    if (!deleteGroupTarget) return;
+    setDeletingGroup(true);
+    try {
+      try {
+        const res = await requestSessionGroupDelete(deleteGroupTarget.id);
+        if (res.code === ApiResponseCode.SUCCESS) {
+          message.success('分组已删除，会话已回到未分组');
+          setDeleteGroupTarget(null);
+          await fetchGroups();
+          resetList();
+        } else {
+          message.error(res.message || '删除分组失败');
+        }
+      } catch {
+        message.error('删除分组失败');
+      }
+    } finally {
+      setDeletingGroup(false);
+    }
+  };
+
+  const handleMoveSessionToGroup = async (sessionId: string, groupId: string | null) => {
+    try {
+      const res = await requestSessionMoveToGroup(sessionId, groupId);
+      if (res.code === ApiResponseCode.SUCCESS) {
+        message.success(groupId ? '已移入分组' : '已移出分组');
+        resetList();
+        await fetchGroups();
+      } else {
+        message.error(res.message || '移动失败');
+      }
+    } catch {
+      message.error('移动失败');
+    }
+  };
 
   useEffect(() => {
     const next = normalizeSessionSearchKeyword(keywordInput);
@@ -202,10 +383,7 @@ export default function SessionBox({
     () => areAllLoadedSelected(effectiveSelectedIds, loadedIds),
     [effectiveSelectedIds, loadedIds]
   );
-  const { pinned: pinnedSessions, unpinned: unpinnedSessions } = useMemo(
-    () => splitPinnedSessions(state.list),
-    [state.list]
-  );
+  const { pinned: pinnedSessions } = useMemo(() => splitPinnedSessions(state.list), [state.list]);
 
   const onListScroll = () => {
     const el = listRef.current;
@@ -419,6 +597,33 @@ export default function SessionBox({
                     }
                   },
                   {
+                    label: '移入分组',
+                    key: 'move-in',
+                    icon: <FolderOutlined />,
+                    children: groups.length
+                      ? groups.map((g) => ({
+                          label: g.name,
+                          key: `move-${g.id}`,
+                          icon: <FolderOutlined style={{ color: GROUP_COLOR_MAP[g.color] || g.color }} />,
+                          onClick: ({ domEvent }: { domEvent: { stopPropagation: () => void } }) => {
+                            domEvent.stopPropagation();
+                            void handleMoveSessionToGroup(item.id, g.id);
+                          }
+                        }))
+                      : [{ label: '无分组', key: 'no-group', disabled: true }]
+                  },
+                  item.groupId
+                    ? {
+                        label: '移出分组',
+                        key: 'move-out',
+                        icon: <FormOutlined />,
+                        onClick: ({ domEvent }: { domEvent: { stopPropagation: () => void } }) => {
+                          domEvent.stopPropagation();
+                          void handleMoveSessionToGroup(item.id, null);
+                        }
+                      }
+                    : { label: '移出分组', key: 'move-out-disabled', disabled: true, icon: <FormOutlined /> },
+                  {
                     label: '删除',
                     key: 'delete',
                     danger: true,
@@ -481,6 +686,14 @@ export default function SessionBox({
         <span className="session-toolbar__label">{appliedKeyword ? '搜索结果' : '历史会话'}</span>
         <button
           type="button"
+          className="session-toolbar__group-btn"
+          disabled={batchMode}
+          onClick={() => setNewGroupOpen(true)}>
+          <PlusOutlined />
+          <span>新建分组</span>
+        </button>
+        <button
+          type="button"
           className={`session-toolbar__batch-btn${batchMode ? ' session-toolbar__batch-btn--active' : ''}`}
           disabled={!batchMode && state.list.length === 0}
           onClick={toggleBatchMode}>
@@ -497,13 +710,168 @@ export default function SessionBox({
               <span>已置顶</span>
             </li>
             {pinnedSessions.map(renderSessionItem)}
-            {unpinnedSessions.length > 0 ? (
-              <li className="session-list-group">{appliedKeyword ? '其他匹配' : '全部会话'}</li>
-            ) : null}
           </>
         ) : null}
 
-        {unpinnedSessions.map(renderSessionItem)}
+        {groups.map((group) => {
+          const groupSessions = state.list.filter((item) => item.groupId === group.id && !isSessionPinned(item));
+          const collapsed = collapsedGroupIds.has(group.id);
+          return (
+            <Fragment key={group.id}>
+              <li
+                className="session-list-group session-group-header"
+                style={{ cursor: 'pointer' }}
+                onClick={() => toggleGroupCollapse(group.id)}>
+                {collapsed ? (
+                  <RightOutlined style={{ fontSize: 12, color: 'var(--text-tertiary)' }} />
+                ) : (
+                  <DownOutlined style={{ fontSize: 12, color: 'var(--text-tertiary)' }} />
+                )}
+                <FolderOutlined style={{ color: GROUP_COLOR_MAP[group.color] || group.color, fontSize: 16 }} />
+                {renamingGroupId === group.id ? (
+                  <input
+                    autoFocus
+                    value={renameGroupValue}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => {
+                      setRenameGroupValue(e.target.value);
+                      setGroupRenameError('');
+                    }}
+                    onBlur={() => {
+                      if (!groupRenameSubmitting) void handleRenameGroupCommit(group);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (!groupRenameSubmitting) {
+                          setGroupRenameSubmitting(true);
+                          void handleRenameGroupCommit(group).finally(() => setGroupRenameSubmitting(false));
+                        }
+                      }
+                      if (e.key === 'Escape') {
+                        setRenamingGroupId(null);
+                        setGroupRenameError('');
+                      }
+                    }}
+                    style={{ flex: 1, height: 24, padding: '0 8px', borderRadius: 6 }}
+                    maxLength={20}
+                  />
+                ) : (
+                  <span className="session-group-name" style={{ flex: 1, fontWeight: 500 }}>
+                    {group.name}
+                  </span>
+                )}
+                <span className="session-group-count" style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>
+                  {groupSessions.length}
+                </span>
+                <Dropdown
+                  menu={{
+                    items: [
+                      {
+                        label: '重命名',
+                        key: 'rename',
+                        icon: <EditOutlined />,
+                        onClick: ({ domEvent }) => {
+                          domEvent.stopPropagation();
+                          setRenamingGroupId(group.id);
+                          setRenameGroupValue(group.name);
+                          setGroupRenameError('');
+                        }
+                      },
+                      {
+                        label: '换色',
+                        key: 'color',
+                        icon: <BgColorsOutlined />,
+                        onClick: ({ domEvent }) => {
+                          domEvent.stopPropagation();
+                          setColorPickerGroupId(colorPickerGroupId === group.id ? null : group.id);
+                        }
+                      },
+                      {
+                        label: '删除分组',
+                        key: 'delete',
+                        danger: true,
+                        icon: <DeleteOutlined />,
+                        onClick: ({ domEvent }) => {
+                          domEvent.stopPropagation();
+                          setDeleteGroupTarget(group);
+                        }
+                      }
+                    ]
+                  }}
+                  trigger={['click']}>
+                  <div
+                    className="session-group-more"
+                    aria-label="更多操作"
+                    onClick={(e) => e.stopPropagation()}
+                    style={{ width: 22, height: 22, display: 'grid', placeItems: 'center' }}>
+                    <MoreOutlined style={{ fontSize: 16 }} />
+                  </div>
+                </Dropdown>
+              </li>
+              {groupRenameError && renamingGroupId === group.id ? (
+                <li
+                  className="session-group-error"
+                  style={{
+                    fontSize: 11,
+                    color: 'var(--danger-color)',
+                    padding: '2px 10px 4px 32px',
+                    listStyle: 'none'
+                  }}>
+                  {groupRenameError}
+                </li>
+              ) : null}
+              {colorPickerGroupId === group.id ? (
+                <li style={{ listStyle: 'none', padding: '4px 10px 8px 32px', display: 'flex', gap: 6 }}>
+                  {GROUP_COLOR_OPTIONS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => void handleChangeGroupColor(group, c)}
+                      style={{
+                        width: 16,
+                        height: 16,
+                        borderRadius: '50%',
+                        border: c === group.color ? '2px solid var(--app-text)' : '1px solid var(--border-subtle)',
+                        background: GROUP_COLOR_MAP[c],
+                        cursor: 'pointer'
+                      }}
+                      aria-label={c}
+                    />
+                  ))}
+                </li>
+              ) : null}
+              {!collapsed
+                ? groupSessions.length === 0
+                  ? [
+                      <li
+                        key={`${group.id}-empty`}
+                        className="session-group-empty"
+                        style={{
+                          color: 'var(--text-tertiary)',
+                          padding: '4px 10px 4px 32px',
+                          fontSize: 12,
+                          listStyle: 'none'
+                        }}>
+                        通过会话菜单移入
+                      </li>
+                    ]
+                  : groupSessions.map(renderSessionItem)
+                : null}
+            </Fragment>
+          );
+        })}
+
+        {(() => {
+          const ungrouped = state.list.filter((item) => !item.groupId && !isSessionPinned(item));
+          if (ungrouped.length === 0) return null;
+          return (
+            <>
+              <li className="session-list-group">{appliedKeyword ? '其他匹配' : '未分组'}</li>
+              {ungrouped.map(renderSessionItem)}
+            </>
+          );
+        })()}
 
         {state.loaded && !state.loading && !state.error && appliedKeyword && state.list.length === 0 && (
           <li className="session-list-empty">
@@ -554,6 +922,68 @@ export default function SessionBox({
           </div>
         </div>
       ) : null}
+
+      <Modal
+        title="新建分组"
+        open={newGroupOpen}
+        onOk={() => void handleCreateGroup()}
+        onCancel={() => {
+          setNewGroupOpen(false);
+          setNewGroupName('');
+          setNewGroupError('');
+        }}
+        okText="创建"
+        cancelText="取消">
+        <Input
+          value={newGroupName}
+          onChange={(e) => {
+            setNewGroupName(e.target.value);
+            setNewGroupError('');
+          }}
+          maxLength={20}
+          placeholder="分组名称"
+          status={newGroupError ? 'error' : undefined}
+        />
+        {newGroupError ? (
+          <div style={{ color: 'var(--danger-color)', fontSize: 12, marginTop: 4 }}>{newGroupError}</div>
+        ) : null}
+        <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+          {GROUP_COLOR_OPTIONS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => setNewGroupColor(c)}
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: '50%',
+                border: c === newGroupColor ? '2px solid var(--app-text)' : '1px solid var(--border-subtle)',
+                background: GROUP_COLOR_MAP[c],
+                cursor: 'pointer'
+              }}
+              aria-label={c}
+            />
+          ))}
+        </div>
+      </Modal>
+
+      <Modal
+        title={deleteGroupTarget ? `删除分组「${deleteGroupTarget.name}」？` : '删除分组'}
+        open={Boolean(deleteGroupTarget)}
+        onOk={() => void handleDeleteGroup()}
+        onCancel={() => setDeleteGroupTarget(null)}
+        okText="删除分组"
+        okType="danger"
+        confirmLoading={deletingGroup}
+        cancelText="取消">
+        <p>
+          分组内{' '}
+          {deleteGroupTarget
+            ? state.list.filter((i) => i.groupId === deleteGroupTarget.id && !isSessionPinned(i)).length
+            : 0}{' '}
+          个会话不会被删除，将回到「未分组」。
+        </p>
+      </Modal>
 
       <RenameModal
         open={renameOpen}

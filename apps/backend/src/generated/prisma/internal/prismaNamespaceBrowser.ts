@@ -54,6 +54,7 @@ export const ModelName = {
   Session: 'Session',
   User: 'User',
   UserProviderKey: 'UserProviderKey',
+  SessionGroup: 'SessionGroup',
   Message: 'Message'
 } as const
 
@@ -80,6 +81,7 @@ export const SessionScalarFieldEnum = {
   llmModelId: 'llmModelId',
   pinnedAt: 'pinnedAt',
   systemPrompt: 'systemPrompt',
+  groupId: 'groupId',
   createTime: 'createTime',
   updateTime: 'updateTime'
 } as const
@@ -112,6 +114,19 @@ export const UserProviderKeyScalarFieldEnum = {
 } as const
 
 export type UserProviderKeyScalarFieldEnum = (typeof UserProviderKeyScalarFieldEnum)[keyof typeof UserProviderKeyScalarFieldEnum]
+
+
+export const SessionGroupScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  name: 'name',
+  color: 'color',
+  sortOrder: 'sortOrder',
+  createTime: 'createTime',
+  updateTime: 'updateTime'
+} as const
+
+export type SessionGroupScalarFieldEnum = (typeof SessionGroupScalarFieldEnum)[keyof typeof SessionGroupScalarFieldEnum]
 
 
 export const MessageScalarFieldEnum = {
@@ -147,7 +162,8 @@ export const SessionOrderByRelevanceFieldEnum = {
   title: 'title',
   userId: 'userId',
   llmModelId: 'llmModelId',
-  systemPrompt: 'systemPrompt'
+  systemPrompt: 'systemPrompt',
+  groupId: 'groupId'
 } as const
 
 export type SessionOrderByRelevanceFieldEnum = (typeof SessionOrderByRelevanceFieldEnum)[keyof typeof SessionOrderByRelevanceFieldEnum]
@@ -174,6 +190,16 @@ export const UserProviderKeyOrderByRelevanceFieldEnum = {
 } as const
 
 export type UserProviderKeyOrderByRelevanceFieldEnum = (typeof UserProviderKeyOrderByRelevanceFieldEnum)[keyof typeof UserProviderKeyOrderByRelevanceFieldEnum]
+
+
+export const SessionGroupOrderByRelevanceFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  name: 'name',
+  color: 'color'
+} as const
+
+export type SessionGroupOrderByRelevanceFieldEnum = (typeof SessionGroupOrderByRelevanceFieldEnum)[keyof typeof SessionGroupOrderByRelevanceFieldEnum]
 
 
 export const MessageOrderByRelevanceFieldEnum = {

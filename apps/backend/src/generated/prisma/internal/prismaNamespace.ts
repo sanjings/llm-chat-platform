@@ -387,6 +387,7 @@ export const ModelName = {
   Session: 'Session',
   User: 'User',
   UserProviderKey: 'UserProviderKey',
+  SessionGroup: 'SessionGroup',
   Message: 'Message'
 } as const
 
@@ -403,7 +404,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "session" | "user" | "userProviderKey" | "message"
+    modelProps: "session" | "user" | "userProviderKey" | "sessionGroup" | "message"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -605,6 +606,72 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    SessionGroup: {
+      payload: Prisma.$SessionGroupPayload<ExtArgs>
+      fields: Prisma.SessionGroupFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.SessionGroupFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SessionGroupPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.SessionGroupFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SessionGroupPayload>
+        }
+        findFirst: {
+          args: Prisma.SessionGroupFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SessionGroupPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.SessionGroupFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SessionGroupPayload>
+        }
+        findMany: {
+          args: Prisma.SessionGroupFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SessionGroupPayload>[]
+        }
+        create: {
+          args: Prisma.SessionGroupCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SessionGroupPayload>
+        }
+        createMany: {
+          args: Prisma.SessionGroupCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        delete: {
+          args: Prisma.SessionGroupDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SessionGroupPayload>
+        }
+        update: {
+          args: Prisma.SessionGroupUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SessionGroupPayload>
+        }
+        deleteMany: {
+          args: Prisma.SessionGroupDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.SessionGroupUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        upsert: {
+          args: Prisma.SessionGroupUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SessionGroupPayload>
+        }
+        aggregate: {
+          args: Prisma.SessionGroupAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateSessionGroup>
+        }
+        groupBy: {
+          args: Prisma.SessionGroupGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.SessionGroupGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.SessionGroupCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.SessionGroupCountAggregateOutputType> | number
+        }
+      }
+    }
     Message: {
       payload: Prisma.$MessagePayload<ExtArgs>
       fields: Prisma.MessageFieldRefs
@@ -717,6 +784,7 @@ export const SessionScalarFieldEnum = {
   llmModelId: 'llmModelId',
   pinnedAt: 'pinnedAt',
   systemPrompt: 'systemPrompt',
+  groupId: 'groupId',
   createTime: 'createTime',
   updateTime: 'updateTime'
 } as const
@@ -749,6 +817,19 @@ export const UserProviderKeyScalarFieldEnum = {
 } as const
 
 export type UserProviderKeyScalarFieldEnum = (typeof UserProviderKeyScalarFieldEnum)[keyof typeof UserProviderKeyScalarFieldEnum]
+
+
+export const SessionGroupScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  name: 'name',
+  color: 'color',
+  sortOrder: 'sortOrder',
+  createTime: 'createTime',
+  updateTime: 'updateTime'
+} as const
+
+export type SessionGroupScalarFieldEnum = (typeof SessionGroupScalarFieldEnum)[keyof typeof SessionGroupScalarFieldEnum]
 
 
 export const MessageScalarFieldEnum = {
@@ -784,7 +865,8 @@ export const SessionOrderByRelevanceFieldEnum = {
   title: 'title',
   userId: 'userId',
   llmModelId: 'llmModelId',
-  systemPrompt: 'systemPrompt'
+  systemPrompt: 'systemPrompt',
+  groupId: 'groupId'
 } as const
 
 export type SessionOrderByRelevanceFieldEnum = (typeof SessionOrderByRelevanceFieldEnum)[keyof typeof SessionOrderByRelevanceFieldEnum]
@@ -811,6 +893,16 @@ export const UserProviderKeyOrderByRelevanceFieldEnum = {
 } as const
 
 export type UserProviderKeyOrderByRelevanceFieldEnum = (typeof UserProviderKeyOrderByRelevanceFieldEnum)[keyof typeof UserProviderKeyOrderByRelevanceFieldEnum]
+
+
+export const SessionGroupOrderByRelevanceFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  name: 'name',
+  color: 'color'
+} as const
+
+export type SessionGroupOrderByRelevanceFieldEnum = (typeof SessionGroupOrderByRelevanceFieldEnum)[keyof typeof SessionGroupOrderByRelevanceFieldEnum]
 
 
 export const MessageOrderByRelevanceFieldEnum = {
@@ -975,6 +1067,7 @@ export type GlobalOmitConfig = {
   session?: Prisma.SessionOmit
   user?: Prisma.UserOmit
   userProviderKey?: Prisma.UserProviderKeyOmit
+  sessionGroup?: Prisma.SessionGroupOmit
   message?: Prisma.MessageOmit
 }
 

@@ -31,6 +31,7 @@ export type SessionMinAggregateOutputType = {
   llmModelId: string | null
   pinnedAt: Date | null
   systemPrompt: string | null
+  groupId: string | null
   createTime: Date | null
   updateTime: Date | null
 }
@@ -42,6 +43,7 @@ export type SessionMaxAggregateOutputType = {
   llmModelId: string | null
   pinnedAt: Date | null
   systemPrompt: string | null
+  groupId: string | null
   createTime: Date | null
   updateTime: Date | null
 }
@@ -53,6 +55,7 @@ export type SessionCountAggregateOutputType = {
   llmModelId: number
   pinnedAt: number
   systemPrompt: number
+  groupId: number
   createTime: number
   updateTime: number
   _all: number
@@ -66,6 +69,7 @@ export type SessionMinAggregateInputType = {
   llmModelId?: true
   pinnedAt?: true
   systemPrompt?: true
+  groupId?: true
   createTime?: true
   updateTime?: true
 }
@@ -77,6 +81,7 @@ export type SessionMaxAggregateInputType = {
   llmModelId?: true
   pinnedAt?: true
   systemPrompt?: true
+  groupId?: true
   createTime?: true
   updateTime?: true
 }
@@ -88,6 +93,7 @@ export type SessionCountAggregateInputType = {
   llmModelId?: true
   pinnedAt?: true
   systemPrompt?: true
+  groupId?: true
   createTime?: true
   updateTime?: true
   _all?: true
@@ -172,6 +178,7 @@ export type SessionGroupByOutputType = {
   llmModelId: string | null
   pinnedAt: Date | null
   systemPrompt: string | null
+  groupId: string | null
   createTime: Date
   updateTime: Date
   _count: SessionCountAggregateOutputType | null
@@ -204,10 +211,12 @@ export type SessionWhereInput = {
   llmModelId?: Prisma.StringNullableFilter<"Session"> | string | null
   pinnedAt?: Prisma.DateTimeNullableFilter<"Session"> | Date | string | null
   systemPrompt?: Prisma.StringNullableFilter<"Session"> | string | null
+  groupId?: Prisma.StringNullableFilter<"Session"> | string | null
   createTime?: Prisma.DateTimeFilter<"Session"> | Date | string
   updateTime?: Prisma.DateTimeFilter<"Session"> | Date | string
   user?: Prisma.XOR<Prisma.UserScalarRelationFilter, Prisma.UserWhereInput>
   messages?: Prisma.MessageListRelationFilter
+  group?: Prisma.XOR<Prisma.SessionGroupNullableScalarRelationFilter, Prisma.SessionGroupWhereInput> | null
 }
 
 export type SessionOrderByWithRelationInput = {
@@ -217,10 +226,12 @@ export type SessionOrderByWithRelationInput = {
   llmModelId?: Prisma.SortOrderInput | Prisma.SortOrder
   pinnedAt?: Prisma.SortOrderInput | Prisma.SortOrder
   systemPrompt?: Prisma.SortOrderInput | Prisma.SortOrder
+  groupId?: Prisma.SortOrderInput | Prisma.SortOrder
   createTime?: Prisma.SortOrder
   updateTime?: Prisma.SortOrder
   user?: Prisma.UserOrderByWithRelationInput
   messages?: Prisma.MessageOrderByRelationAggregateInput
+  group?: Prisma.SessionGroupOrderByWithRelationInput
   _relevance?: Prisma.SessionOrderByRelevanceInput
 }
 
@@ -234,10 +245,12 @@ export type SessionWhereUniqueInput = Prisma.AtLeast<{
   llmModelId?: Prisma.StringNullableFilter<"Session"> | string | null
   pinnedAt?: Prisma.DateTimeNullableFilter<"Session"> | Date | string | null
   systemPrompt?: Prisma.StringNullableFilter<"Session"> | string | null
+  groupId?: Prisma.StringNullableFilter<"Session"> | string | null
   createTime?: Prisma.DateTimeFilter<"Session"> | Date | string
   updateTime?: Prisma.DateTimeFilter<"Session"> | Date | string
   user?: Prisma.XOR<Prisma.UserScalarRelationFilter, Prisma.UserWhereInput>
   messages?: Prisma.MessageListRelationFilter
+  group?: Prisma.XOR<Prisma.SessionGroupNullableScalarRelationFilter, Prisma.SessionGroupWhereInput> | null
 }, "id">
 
 export type SessionOrderByWithAggregationInput = {
@@ -247,6 +260,7 @@ export type SessionOrderByWithAggregationInput = {
   llmModelId?: Prisma.SortOrderInput | Prisma.SortOrder
   pinnedAt?: Prisma.SortOrderInput | Prisma.SortOrder
   systemPrompt?: Prisma.SortOrderInput | Prisma.SortOrder
+  groupId?: Prisma.SortOrderInput | Prisma.SortOrder
   createTime?: Prisma.SortOrder
   updateTime?: Prisma.SortOrder
   _count?: Prisma.SessionCountOrderByAggregateInput
@@ -264,6 +278,7 @@ export type SessionScalarWhereWithAggregatesInput = {
   llmModelId?: Prisma.StringNullableWithAggregatesFilter<"Session"> | string | null
   pinnedAt?: Prisma.DateTimeNullableWithAggregatesFilter<"Session"> | Date | string | null
   systemPrompt?: Prisma.StringNullableWithAggregatesFilter<"Session"> | string | null
+  groupId?: Prisma.StringNullableWithAggregatesFilter<"Session"> | string | null
   createTime?: Prisma.DateTimeWithAggregatesFilter<"Session"> | Date | string
   updateTime?: Prisma.DateTimeWithAggregatesFilter<"Session"> | Date | string
 }
@@ -278,6 +293,7 @@ export type SessionCreateInput = {
   updateTime?: Date | string
   user: Prisma.UserCreateNestedOneWithoutSessionsInput
   messages?: Prisma.MessageCreateNestedManyWithoutSessionInput
+  group?: Prisma.SessionGroupCreateNestedOneWithoutSessionsInput
 }
 
 export type SessionUncheckedCreateInput = {
@@ -287,6 +303,7 @@ export type SessionUncheckedCreateInput = {
   llmModelId?: string | null
   pinnedAt?: Date | string | null
   systemPrompt?: string | null
+  groupId?: string | null
   createTime?: Date | string
   updateTime?: Date | string
   messages?: Prisma.MessageUncheckedCreateNestedManyWithoutSessionInput
@@ -302,6 +319,7 @@ export type SessionUpdateInput = {
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   user?: Prisma.UserUpdateOneRequiredWithoutSessionsNestedInput
   messages?: Prisma.MessageUpdateManyWithoutSessionNestedInput
+  group?: Prisma.SessionGroupUpdateOneWithoutSessionsNestedInput
 }
 
 export type SessionUncheckedUpdateInput = {
@@ -311,6 +329,7 @@ export type SessionUncheckedUpdateInput = {
   llmModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   pinnedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   systemPrompt?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  groupId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   messages?: Prisma.MessageUncheckedUpdateManyWithoutSessionNestedInput
@@ -323,6 +342,7 @@ export type SessionCreateManyInput = {
   llmModelId?: string | null
   pinnedAt?: Date | string | null
   systemPrompt?: string | null
+  groupId?: string | null
   createTime?: Date | string
   updateTime?: Date | string
 }
@@ -344,6 +364,7 @@ export type SessionUncheckedUpdateManyInput = {
   llmModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   pinnedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   systemPrompt?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  groupId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
@@ -361,6 +382,7 @@ export type SessionCountOrderByAggregateInput = {
   llmModelId?: Prisma.SortOrder
   pinnedAt?: Prisma.SortOrder
   systemPrompt?: Prisma.SortOrder
+  groupId?: Prisma.SortOrder
   createTime?: Prisma.SortOrder
   updateTime?: Prisma.SortOrder
 }
@@ -372,6 +394,7 @@ export type SessionMaxOrderByAggregateInput = {
   llmModelId?: Prisma.SortOrder
   pinnedAt?: Prisma.SortOrder
   systemPrompt?: Prisma.SortOrder
+  groupId?: Prisma.SortOrder
   createTime?: Prisma.SortOrder
   updateTime?: Prisma.SortOrder
 }
@@ -383,6 +406,7 @@ export type SessionMinOrderByAggregateInput = {
   llmModelId?: Prisma.SortOrder
   pinnedAt?: Prisma.SortOrder
   systemPrompt?: Prisma.SortOrder
+  groupId?: Prisma.SortOrder
   createTime?: Prisma.SortOrder
   updateTime?: Prisma.SortOrder
 }
@@ -460,6 +484,48 @@ export type SessionUncheckedUpdateManyWithoutUserNestedInput = {
   deleteMany?: Prisma.SessionScalarWhereInput | Prisma.SessionScalarWhereInput[]
 }
 
+export type SessionCreateNestedManyWithoutGroupInput = {
+  create?: Prisma.XOR<Prisma.SessionCreateWithoutGroupInput, Prisma.SessionUncheckedCreateWithoutGroupInput> | Prisma.SessionCreateWithoutGroupInput[] | Prisma.SessionUncheckedCreateWithoutGroupInput[]
+  connectOrCreate?: Prisma.SessionCreateOrConnectWithoutGroupInput | Prisma.SessionCreateOrConnectWithoutGroupInput[]
+  createMany?: Prisma.SessionCreateManyGroupInputEnvelope
+  connect?: Prisma.SessionWhereUniqueInput | Prisma.SessionWhereUniqueInput[]
+}
+
+export type SessionUncheckedCreateNestedManyWithoutGroupInput = {
+  create?: Prisma.XOR<Prisma.SessionCreateWithoutGroupInput, Prisma.SessionUncheckedCreateWithoutGroupInput> | Prisma.SessionCreateWithoutGroupInput[] | Prisma.SessionUncheckedCreateWithoutGroupInput[]
+  connectOrCreate?: Prisma.SessionCreateOrConnectWithoutGroupInput | Prisma.SessionCreateOrConnectWithoutGroupInput[]
+  createMany?: Prisma.SessionCreateManyGroupInputEnvelope
+  connect?: Prisma.SessionWhereUniqueInput | Prisma.SessionWhereUniqueInput[]
+}
+
+export type SessionUpdateManyWithoutGroupNestedInput = {
+  create?: Prisma.XOR<Prisma.SessionCreateWithoutGroupInput, Prisma.SessionUncheckedCreateWithoutGroupInput> | Prisma.SessionCreateWithoutGroupInput[] | Prisma.SessionUncheckedCreateWithoutGroupInput[]
+  connectOrCreate?: Prisma.SessionCreateOrConnectWithoutGroupInput | Prisma.SessionCreateOrConnectWithoutGroupInput[]
+  upsert?: Prisma.SessionUpsertWithWhereUniqueWithoutGroupInput | Prisma.SessionUpsertWithWhereUniqueWithoutGroupInput[]
+  createMany?: Prisma.SessionCreateManyGroupInputEnvelope
+  set?: Prisma.SessionWhereUniqueInput | Prisma.SessionWhereUniqueInput[]
+  disconnect?: Prisma.SessionWhereUniqueInput | Prisma.SessionWhereUniqueInput[]
+  delete?: Prisma.SessionWhereUniqueInput | Prisma.SessionWhereUniqueInput[]
+  connect?: Prisma.SessionWhereUniqueInput | Prisma.SessionWhereUniqueInput[]
+  update?: Prisma.SessionUpdateWithWhereUniqueWithoutGroupInput | Prisma.SessionUpdateWithWhereUniqueWithoutGroupInput[]
+  updateMany?: Prisma.SessionUpdateManyWithWhereWithoutGroupInput | Prisma.SessionUpdateManyWithWhereWithoutGroupInput[]
+  deleteMany?: Prisma.SessionScalarWhereInput | Prisma.SessionScalarWhereInput[]
+}
+
+export type SessionUncheckedUpdateManyWithoutGroupNestedInput = {
+  create?: Prisma.XOR<Prisma.SessionCreateWithoutGroupInput, Prisma.SessionUncheckedCreateWithoutGroupInput> | Prisma.SessionCreateWithoutGroupInput[] | Prisma.SessionUncheckedCreateWithoutGroupInput[]
+  connectOrCreate?: Prisma.SessionCreateOrConnectWithoutGroupInput | Prisma.SessionCreateOrConnectWithoutGroupInput[]
+  upsert?: Prisma.SessionUpsertWithWhereUniqueWithoutGroupInput | Prisma.SessionUpsertWithWhereUniqueWithoutGroupInput[]
+  createMany?: Prisma.SessionCreateManyGroupInputEnvelope
+  set?: Prisma.SessionWhereUniqueInput | Prisma.SessionWhereUniqueInput[]
+  disconnect?: Prisma.SessionWhereUniqueInput | Prisma.SessionWhereUniqueInput[]
+  delete?: Prisma.SessionWhereUniqueInput | Prisma.SessionWhereUniqueInput[]
+  connect?: Prisma.SessionWhereUniqueInput | Prisma.SessionWhereUniqueInput[]
+  update?: Prisma.SessionUpdateWithWhereUniqueWithoutGroupInput | Prisma.SessionUpdateWithWhereUniqueWithoutGroupInput[]
+  updateMany?: Prisma.SessionUpdateManyWithWhereWithoutGroupInput | Prisma.SessionUpdateManyWithWhereWithoutGroupInput[]
+  deleteMany?: Prisma.SessionScalarWhereInput | Prisma.SessionScalarWhereInput[]
+}
+
 export type SessionCreateNestedOneWithoutMessagesInput = {
   create?: Prisma.XOR<Prisma.SessionCreateWithoutMessagesInput, Prisma.SessionUncheckedCreateWithoutMessagesInput>
   connectOrCreate?: Prisma.SessionCreateOrConnectWithoutMessagesInput
@@ -483,6 +549,7 @@ export type SessionCreateWithoutUserInput = {
   createTime?: Date | string
   updateTime?: Date | string
   messages?: Prisma.MessageCreateNestedManyWithoutSessionInput
+  group?: Prisma.SessionGroupCreateNestedOneWithoutSessionsInput
 }
 
 export type SessionUncheckedCreateWithoutUserInput = {
@@ -491,6 +558,7 @@ export type SessionUncheckedCreateWithoutUserInput = {
   llmModelId?: string | null
   pinnedAt?: Date | string | null
   systemPrompt?: string | null
+  groupId?: string | null
   createTime?: Date | string
   updateTime?: Date | string
   messages?: Prisma.MessageUncheckedCreateNestedManyWithoutSessionInput
@@ -532,8 +600,59 @@ export type SessionScalarWhereInput = {
   llmModelId?: Prisma.StringNullableFilter<"Session"> | string | null
   pinnedAt?: Prisma.DateTimeNullableFilter<"Session"> | Date | string | null
   systemPrompt?: Prisma.StringNullableFilter<"Session"> | string | null
+  groupId?: Prisma.StringNullableFilter<"Session"> | string | null
   createTime?: Prisma.DateTimeFilter<"Session"> | Date | string
   updateTime?: Prisma.DateTimeFilter<"Session"> | Date | string
+}
+
+export type SessionCreateWithoutGroupInput = {
+  id?: string
+  title: string
+  llmModelId?: string | null
+  pinnedAt?: Date | string | null
+  systemPrompt?: string | null
+  createTime?: Date | string
+  updateTime?: Date | string
+  user: Prisma.UserCreateNestedOneWithoutSessionsInput
+  messages?: Prisma.MessageCreateNestedManyWithoutSessionInput
+}
+
+export type SessionUncheckedCreateWithoutGroupInput = {
+  id?: string
+  title: string
+  userId: string
+  llmModelId?: string | null
+  pinnedAt?: Date | string | null
+  systemPrompt?: string | null
+  createTime?: Date | string
+  updateTime?: Date | string
+  messages?: Prisma.MessageUncheckedCreateNestedManyWithoutSessionInput
+}
+
+export type SessionCreateOrConnectWithoutGroupInput = {
+  where: Prisma.SessionWhereUniqueInput
+  create: Prisma.XOR<Prisma.SessionCreateWithoutGroupInput, Prisma.SessionUncheckedCreateWithoutGroupInput>
+}
+
+export type SessionCreateManyGroupInputEnvelope = {
+  data: Prisma.SessionCreateManyGroupInput | Prisma.SessionCreateManyGroupInput[]
+  skipDuplicates?: boolean
+}
+
+export type SessionUpsertWithWhereUniqueWithoutGroupInput = {
+  where: Prisma.SessionWhereUniqueInput
+  update: Prisma.XOR<Prisma.SessionUpdateWithoutGroupInput, Prisma.SessionUncheckedUpdateWithoutGroupInput>
+  create: Prisma.XOR<Prisma.SessionCreateWithoutGroupInput, Prisma.SessionUncheckedCreateWithoutGroupInput>
+}
+
+export type SessionUpdateWithWhereUniqueWithoutGroupInput = {
+  where: Prisma.SessionWhereUniqueInput
+  data: Prisma.XOR<Prisma.SessionUpdateWithoutGroupInput, Prisma.SessionUncheckedUpdateWithoutGroupInput>
+}
+
+export type SessionUpdateManyWithWhereWithoutGroupInput = {
+  where: Prisma.SessionScalarWhereInput
+  data: Prisma.XOR<Prisma.SessionUpdateManyMutationInput, Prisma.SessionUncheckedUpdateManyWithoutGroupInput>
 }
 
 export type SessionCreateWithoutMessagesInput = {
@@ -545,6 +664,7 @@ export type SessionCreateWithoutMessagesInput = {
   createTime?: Date | string
   updateTime?: Date | string
   user: Prisma.UserCreateNestedOneWithoutSessionsInput
+  group?: Prisma.SessionGroupCreateNestedOneWithoutSessionsInput
 }
 
 export type SessionUncheckedCreateWithoutMessagesInput = {
@@ -554,6 +674,7 @@ export type SessionUncheckedCreateWithoutMessagesInput = {
   llmModelId?: string | null
   pinnedAt?: Date | string | null
   systemPrompt?: string | null
+  groupId?: string | null
   createTime?: Date | string
   updateTime?: Date | string
 }
@@ -583,6 +704,7 @@ export type SessionUpdateWithoutMessagesInput = {
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   user?: Prisma.UserUpdateOneRequiredWithoutSessionsNestedInput
+  group?: Prisma.SessionGroupUpdateOneWithoutSessionsNestedInput
 }
 
 export type SessionUncheckedUpdateWithoutMessagesInput = {
@@ -592,6 +714,7 @@ export type SessionUncheckedUpdateWithoutMessagesInput = {
   llmModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   pinnedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   systemPrompt?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  groupId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
@@ -602,6 +725,7 @@ export type SessionCreateManyUserInput = {
   llmModelId?: string | null
   pinnedAt?: Date | string | null
   systemPrompt?: string | null
+  groupId?: string | null
   createTime?: Date | string
   updateTime?: Date | string
 }
@@ -615,6 +739,7 @@ export type SessionUpdateWithoutUserInput = {
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   messages?: Prisma.MessageUpdateManyWithoutSessionNestedInput
+  group?: Prisma.SessionGroupUpdateOneWithoutSessionsNestedInput
 }
 
 export type SessionUncheckedUpdateWithoutUserInput = {
@@ -623,6 +748,7 @@ export type SessionUncheckedUpdateWithoutUserInput = {
   llmModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   pinnedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   systemPrompt?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  groupId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   messages?: Prisma.MessageUncheckedUpdateManyWithoutSessionNestedInput
@@ -631,6 +757,53 @@ export type SessionUncheckedUpdateWithoutUserInput = {
 export type SessionUncheckedUpdateManyWithoutUserInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   title?: Prisma.StringFieldUpdateOperationsInput | string
+  llmModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pinnedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  systemPrompt?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  groupId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+}
+
+export type SessionCreateManyGroupInput = {
+  id?: string
+  title: string
+  userId: string
+  llmModelId?: string | null
+  pinnedAt?: Date | string | null
+  systemPrompt?: string | null
+  createTime?: Date | string
+  updateTime?: Date | string
+}
+
+export type SessionUpdateWithoutGroupInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  title?: Prisma.StringFieldUpdateOperationsInput | string
+  llmModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pinnedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  systemPrompt?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  user?: Prisma.UserUpdateOneRequiredWithoutSessionsNestedInput
+  messages?: Prisma.MessageUpdateManyWithoutSessionNestedInput
+}
+
+export type SessionUncheckedUpdateWithoutGroupInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  title?: Prisma.StringFieldUpdateOperationsInput | string
+  userId?: Prisma.StringFieldUpdateOperationsInput | string
+  llmModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pinnedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  systemPrompt?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  messages?: Prisma.MessageUncheckedUpdateManyWithoutSessionNestedInput
+}
+
+export type SessionUncheckedUpdateManyWithoutGroupInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  title?: Prisma.StringFieldUpdateOperationsInput | string
+  userId?: Prisma.StringFieldUpdateOperationsInput | string
   llmModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   pinnedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   systemPrompt?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -676,10 +849,12 @@ export type SessionSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs 
   llmModelId?: boolean
   pinnedAt?: boolean
   systemPrompt?: boolean
+  groupId?: boolean
   createTime?: boolean
   updateTime?: boolean
   user?: boolean | Prisma.UserDefaultArgs<ExtArgs>
   messages?: boolean | Prisma.Session$messagesArgs<ExtArgs>
+  group?: boolean | Prisma.Session$groupArgs<ExtArgs>
   _count?: boolean | Prisma.SessionCountOutputTypeDefaultArgs<ExtArgs>
 }, ExtArgs["result"]["session"]>
 
@@ -692,14 +867,16 @@ export type SessionSelectScalar = {
   llmModelId?: boolean
   pinnedAt?: boolean
   systemPrompt?: boolean
+  groupId?: boolean
   createTime?: boolean
   updateTime?: boolean
 }
 
-export type SessionOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "title" | "userId" | "llmModelId" | "pinnedAt" | "systemPrompt" | "createTime" | "updateTime", ExtArgs["result"]["session"]>
+export type SessionOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "title" | "userId" | "llmModelId" | "pinnedAt" | "systemPrompt" | "groupId" | "createTime" | "updateTime", ExtArgs["result"]["session"]>
 export type SessionInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   user?: boolean | Prisma.UserDefaultArgs<ExtArgs>
   messages?: boolean | Prisma.Session$messagesArgs<ExtArgs>
+  group?: boolean | Prisma.Session$groupArgs<ExtArgs>
   _count?: boolean | Prisma.SessionCountOutputTypeDefaultArgs<ExtArgs>
 }
 
@@ -708,6 +885,7 @@ export type $SessionPayload<ExtArgs extends runtime.Types.Extensions.InternalArg
   objects: {
     user: Prisma.$UserPayload<ExtArgs>
     messages: Prisma.$MessagePayload<ExtArgs>[]
+    group: Prisma.$SessionGroupPayload<ExtArgs> | null
   }
   scalars: runtime.Types.Extensions.GetPayloadResult<{
     id: string
@@ -725,6 +903,10 @@ export type $SessionPayload<ExtArgs extends runtime.Types.Extensions.InternalArg
      * * 本会话的系统提示词（可选），调用 LLM 时注入为 system 消息，上限 2000 字
      */
     systemPrompt: string | null
+    /**
+     * * 所属分组 ID；为空表示未分组；删除分组时自动置空
+     */
+    groupId: string | null
     createTime: Date
     updateTime: Date
   }, ExtArgs["result"]["session"]>
@@ -1069,6 +1251,7 @@ export interface Prisma__SessionClient<T, Null = never, ExtArgs extends runtime.
   readonly [Symbol.toStringTag]: "PrismaPromise"
   user<T extends Prisma.UserDefaultArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.UserDefaultArgs<ExtArgs>>): Prisma.Prisma__UserClient<runtime.Types.Result.GetResult<Prisma.$UserPayload<ExtArgs>, T, "findUniqueOrThrow", GlobalOmitOptions> | Null, Null, ExtArgs, GlobalOmitOptions>
   messages<T extends Prisma.Session$messagesArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.Session$messagesArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$MessagePayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
+  group<T extends Prisma.Session$groupArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.Session$groupArgs<ExtArgs>>): Prisma.Prisma__SessionGroupClient<runtime.Types.Result.GetResult<Prisma.$SessionGroupPayload<ExtArgs>, T, "findUniqueOrThrow", GlobalOmitOptions> | null, null, ExtArgs, GlobalOmitOptions>
   /**
    * Attaches callbacks for the resolution and/or rejection of the Promise.
    * @param onfulfilled The callback to execute when the Promise is resolved.
@@ -1104,6 +1287,7 @@ export interface SessionFieldRefs {
   readonly llmModelId: Prisma.FieldRef<"Session", 'String'>
   readonly pinnedAt: Prisma.FieldRef<"Session", 'DateTime'>
   readonly systemPrompt: Prisma.FieldRef<"Session", 'String'>
+  readonly groupId: Prisma.FieldRef<"Session", 'String'>
   readonly createTime: Prisma.FieldRef<"Session", 'DateTime'>
   readonly updateTime: Prisma.FieldRef<"Session", 'DateTime'>
 }
@@ -1475,6 +1659,25 @@ export type Session$messagesArgs<ExtArgs extends runtime.Types.Extensions.Intern
   take?: number
   skip?: number
   distinct?: Prisma.MessageScalarFieldEnum | Prisma.MessageScalarFieldEnum[]
+}
+
+/**
+ * Session.group
+ */
+export type Session$groupArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  /**
+   * Select specific fields to fetch from the SessionGroup
+   */
+  select?: Prisma.SessionGroupSelect<ExtArgs> | null
+  /**
+   * Omit specific fields from the SessionGroup
+   */
+  omit?: Prisma.SessionGroupOmit<ExtArgs> | null
+  /**
+   * Choose, which related nodes to fetch as well
+   */
+  include?: Prisma.SessionGroupInclude<ExtArgs> | null
+  where?: Prisma.SessionGroupWhereInput
 }
 
 /**

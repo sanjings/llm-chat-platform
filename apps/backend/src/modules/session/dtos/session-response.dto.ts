@@ -26,6 +26,9 @@ export class SessionItemDto {
   })
   pinnedAt?: Date | null;
 
+  @ApiPropertyOptional({ type: String, nullable: true, description: '所属分组 ID；空表示未分组' })
+  groupId?: string | null;
+
   @ApiProperty({ type: String, format: 'date-time' })
   createTime: Date;
 

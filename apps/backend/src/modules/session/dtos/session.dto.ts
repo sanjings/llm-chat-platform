@@ -71,3 +71,17 @@ export class BatchDeleteSessionsDto {
   @IsNotEmpty({ each: true, message: '会话 ID 不能为空' })
   ids: string[];
 }
+
+export class CreateSessionDto {
+  @ApiPropertyOptional({ maxLength: 40 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  title?: string;
+
+  @ApiPropertyOptional({ nullable: true, description: '系统提示词，上限 2000 字' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000, { message: '系统提示词不能超过 2000 字' })
+  systemPrompt?: string | null;
+}

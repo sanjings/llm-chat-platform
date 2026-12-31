@@ -17,6 +17,7 @@ const SESSION_ITEM_SELECT = {
   llmModelId: true,
   pinnedAt: true,
   systemPrompt: true,
+  groupId: true,
   createTime: true,
   updateTime: true
 } as const;
@@ -227,6 +228,128 @@ export class SessionService {
       select: { id: true, userId: true }
     });
     return Boolean(session && session.userId === userId);
+  }
+
+  // ---------- 会话分组 ----------
+
+  async listGroups(userId: string) {
+    return this.prisma.sessionGroup.findMany({
+      where: { userId },
+      orderBy: [{ sortOrder: 'asc' }, { createTime: 'asc' }],
+      select: {
+        id: true,
+        userId: true,
+        name: true,
+        color: true,
+        sortOrder: true,
+        createTime: true,
+        updateTime: true
+      }
+    });
+  }
+
+  async createGroup(userId: string, name: string, color: string) {
+    const trimmed = (name || '').trim();
+    if (!trimmed) throw new BadRequestException('分组名称不能为空');
+    if (trimmed.length > 20) throw new BadRequestException('分组名称不能超过 20 字');
+
+    const existing = await this.prisma.sessionGroup.findFirst({
+      where: { userId, name: trimmed },
+      select: { id: true }
+    });
+    if (existing) throw new BadRequestException('已有同名分组');
+
+    const max = await this.prisma.sessionGroup.aggregate({
+      where: { userId },
+      _max: { sortOrder: true }
+    });
+    const sortOrder = (max._max.sortOrder ?? -1) + 1;
+
+    try {
+      return await this.prisma.sessionGroup.create({
+        data: {
+          userId,
+          name: trimmed,
+          color,
+          sortOrder
+        }
+      });
+    } catch (err) {
+      if (err && typeof err === 'object' && 'code' in err && (err as { code?: string }).code === 'P2002') {
+        throw new BadRequestException('已有同名分组');
+      }
+      throw err;
+    }
+  }
+
+  async updateGroup(id: string, userId: string, name?: string, color?: string) {
+    const group = await this.prisma.sessionGroup.findUnique({
+      where: { id },
+      select: { id: true, userId: true }
+    });
+    if (!group) throw new BadRequestException('分组不存在');
+    if (group.userId !== userId) throw new ForbiddenException('无权操作该分组');
+
+    const data: { name?: string; color?: string } = {};
+    if (name !== undefined) {
+      const trimmed = (name || '').trim();
+      if (!trimmed) throw new BadRequestException('分组名称不能为空');
+      if (trimmed.length > 20) throw new BadRequestException('分组名称不能超过 20 字');
+      const dup = await this.prisma.sessionGroup.findFirst({
+        where: { userId, name: trimmed, NOT: { id } },
+        select: { id: true }
+      });
+      if (dup) throw new BadRequestException('已有同名分组');
+      data.name = trimmed;
+    }
+    if (color !== undefined) data.color = color;
+
+    try {
+      return await this.prisma.sessionGroup.update({
+        where: { id },
+        data
+      });
+    } catch (err) {
+      if (err && typeof err === 'object' && 'code' in err && (err as { code?: string }).code === 'P2002') {
+        throw new BadRequestException('已有同名分组');
+      }
+      throw err;
+    }
+  }
+
+  async deleteGroup(id: string, userId: string) {
+    const group = await this.prisma.sessionGroup.findUnique({
+      where: { id },
+      select: { id: true, userId: true }
+    });
+    if (!group) throw new BadRequestException('分组不存在');
+    if (group.userId !== userId) throw new ForbiddenException('无权操作该分组');
+
+    return this.prisma.$transaction(async (tx) => {
+      // 解散会话：将组内会话 groupId 置空（SetNull 兜底）
+      await tx.session.updateMany({
+        where: { groupId: id, userId },
+        data: { groupId: null }
+      });
+      return tx.sessionGroup.delete({ where: { id } });
+    });
+  }
+
+  async moveSessionToGroup(sessionId: string, userId: string, groupId: string | null) {
+    await this.assertSessionOwner(sessionId, userId);
+    if (groupId) {
+      const group = await this.prisma.sessionGroup.findUnique({
+        where: { id: groupId },
+        select: { id: true, userId: true }
+      });
+      if (!group) throw new BadRequestException('分组不存在');
+      if (group.userId !== userId) throw new ForbiddenException('无权操作该分组');
+    }
+    return this.prisma.session.update({
+      where: { id: sessionId },
+      data: { groupId: groupId || null },
+      select: SESSION_ITEM_SELECT
+    });
   }
 
   private async assertSessionOwner(sessionId: string, userId: string) {

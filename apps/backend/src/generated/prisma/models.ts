@@ -11,5 +11,6 @@
 export type * from './models/Session'
 export type * from './models/User'
 export type * from './models/UserProviderKey'
+export type * from './models/SessionGroup'
 export type * from './models/Message'
 export type * from './commonInputTypes'
