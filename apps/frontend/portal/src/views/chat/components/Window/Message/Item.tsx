@@ -15,12 +15,24 @@ import './item.scss';
 
 const COPY_FEEDBACK_MS = 1600;
 
-const ReasoningBlock = ({ text }: { text: string }) => {
-  const [expanded, setExpanded] = useState(true);
+const ReasoningBlock = ({ text, generating }: { text: string; generating: boolean }) => {
+  const [expanded, setExpanded] = useState(generating);
+  const manualRef = useRef(false);
+  const prevGeneratingRef = useRef(generating);
+
+  useEffect(() => {
+    if (generating && !prevGeneratingRef.current) {
+      manualRef.current = false;
+      setExpanded(true);
+    } else if (!generating && prevGeneratingRef.current) {
+      if (!manualRef.current) setExpanded(false);
+    }
+    prevGeneratingRef.current = generating;
+  }, [generating]);
 
   return (
     <details className="message-reasoning" open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary>思考过程</summary>
+      <summary onClick={() => (manualRef.current = true)}>思考过程</summary>
       <div className="message-reasoning-body">{text}</div>
     </details>
   );
@@ -173,7 +185,7 @@ const MsgItem = ({
         <>
           {msg.role === 'assistant' ? (
             <>
-              {msg.reasoning ? <ReasoningBlock text={msg.reasoning} /> : null}
+              {msg.reasoning ? <ReasoningBlock text={msg.reasoning} generating={generating} /> : null}
               {msg.content ? <Markdown>{msg.content}</Markdown> : null}
               {generating ? (
                 <div className="message-item__generating-bar">

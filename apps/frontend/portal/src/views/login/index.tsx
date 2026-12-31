@@ -1,6 +1,6 @@
 import { requestAuthLogin, requestAuthRegisterLogin } from '@/services/swagger/auth';
 import { requestAuthConfig } from '@/services/api/auth';
-import { Button, Form, Input, Segmented, Space, Typography, message } from 'antd';
+import { App as AntdApp, Button, Form, Input, Segmented, Space, Typography } from 'antd';
 import axios from 'axios';
 import { useEffect, useState } from 'react';
 import { LoginMode } from './constant';
@@ -23,6 +23,7 @@ export default function LoginPage() {
   const [mode, setMode] = useState<LoginMode>(LoginMode.LOGIN);
   const [loading, setLoading] = useState(false);
   const [registrationEnabled, setRegistrationEnabled] = useState(false);
+  const { message } = AntdApp.useApp();
 
   useEffect(() => {
     let cancelled = false;
@@ -39,7 +40,7 @@ export default function LoginPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [message]);
 
   const registering = registrationEnabled && mode === LoginMode.REGISTER;
 

@@ -1,4 +1,4 @@
-import { ConfigProvider } from 'antd';
+import { App as AntdApp, ConfigProvider } from 'antd';
 import Router from './router';
 import { selectResolvedTheme, useAppStore } from './store/app';
 import { useEffect } from 'react';
@@ -27,7 +27,9 @@ export default function App() {
 
   return (
     <ConfigProvider locale={zhCN} theme={resolvedTheme === AppTheme.DARK ? ventoDarkTheme : ventoLightTheme}>
-      <Router />
+      <AntdApp>
+        <Router />
+      </AntdApp>
     </ConfigProvider>
   );
 }
