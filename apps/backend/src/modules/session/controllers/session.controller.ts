@@ -65,24 +65,11 @@ export class SessionController {
     return this.sessionService.listGroups(user.sub);
   }
 
-  @Get('groups')
-  @ApiOperation({ summary: '获取当前用户的会话分组列表（别名）' })
-  async getGroupsAlias(@CurrentUser() user: JwtPayload) {
-    return this.sessionService.listGroups(user.sub);
-  }
-
   @Post('group/create')
   @ApiOperation({ summary: '新建会话分组' })
   @ApiBody({ type: CreateSessionGroupDto })
   @ApiOkResponse({ description: '创建成功' })
   async createGroup(@Body() body: CreateSessionGroupDto, @CurrentUser() user: JwtPayload) {
-    return this.sessionService.createGroup(user.sub, body.name, body.color);
-  }
-
-  @Post('groups/create')
-  @ApiOperation({ summary: '新建会话分组（别名）' })
-  @ApiBody({ type: CreateSessionGroupDto })
-  async createGroupAlias(@Body() body: CreateSessionGroupDto, @CurrentUser() user: JwtPayload) {
     return this.sessionService.createGroup(user.sub, body.name, body.color);
   }
 
@@ -94,23 +81,10 @@ export class SessionController {
     return this.sessionService.updateGroup(body.id, user.sub, body.name, body.color);
   }
 
-  @Put('group/:id')
-  @ApiOperation({ summary: '重命名或更换分组颜色（REST 风格）' })
-  @ApiBody({ type: UpdateSessionGroupDto })
-  async updateGroupRest(@Param('id') id: string, @Body() body: UpdateSessionGroupDto, @CurrentUser() user: JwtPayload) {
-    return this.sessionService.updateGroup(id, user.sub, body.name, body.color);
-  }
-
   @Delete('group/delete/:id')
   @ApiOperation({ summary: '删除分组（仅解散，不删除会话）' })
   @ApiOkResponse({ description: '删除成功' })
   async deleteGroup(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
-    return this.sessionService.deleteGroup(id, user.sub);
-  }
-
-  @Delete('groups/:id')
-  @ApiOperation({ summary: '删除分组（别名）' })
-  async deleteGroupAlias(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
     return this.sessionService.deleteGroup(id, user.sub);
   }
 

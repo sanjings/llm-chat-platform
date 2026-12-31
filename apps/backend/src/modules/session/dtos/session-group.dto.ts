@@ -1,4 +1,4 @@
-import { IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsIn, IsNotEmpty, IsOptional, IsString, MaxLength, ValidateIf } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export const SESSION_GROUP_NAME_MAX_LENGTH = 20;
@@ -37,13 +37,6 @@ export class UpdateSessionGroupDto {
   color?: string;
 }
 
-export class DeleteSessionGroupDto {
-  @ApiProperty({ description: '分组 ID' })
-  @IsNotEmpty()
-  @IsString()
-  id: string;
-}
-
 export class MoveSessionToGroupDto {
   @ApiProperty({ description: '会话 ID' })
   @IsNotEmpty()
@@ -59,5 +52,7 @@ export class MoveSessionToGroupDto {
 export class SetSessionGroupDto {
   @ApiPropertyOptional({ description: '目标分组 ID；空或 null 表示移出分组', nullable: true })
   @IsOptional()
+  @ValidateIf((value) => value !== null && value !== undefined)
+  @IsString({ message: '分组 ID 必须为字符串' })
   groupId?: string | null;
 }

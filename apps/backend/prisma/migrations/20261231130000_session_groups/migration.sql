@@ -33,6 +33,7 @@ SET @create_group_table_sql := IF(
     '  PRIMARY KEY (`id`),',
     '  INDEX `SessionGroup_userId_sortOrder_idx`(`userId`, `sortOrder`),',
     '  INDEX `SessionGroup_userId_name_idx`(`userId`, `name`),',
+    '  UNIQUE INDEX `SessionGroup_userId_name_key`(`userId`, `name`),',
     '  CONSTRAINT `SessionGroup_userId_fkey` FOREIGN KEY (`userId`) REFERENCES `', @user_table, '`(`id`) ON DELETE CASCADE ON UPDATE CASCADE',
     ') DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
   )
@@ -41,6 +42,35 @@ SET @create_group_table_sql := IF(
 PREPARE stmt_create_group_table FROM @create_group_table_sql;
 EXECUTE stmt_create_group_table;
 DEALLOCATE PREPARE stmt_create_group_table;
+
+-- 解析分组表名（兼容大小写）
+SET @group_table := (
+  SELECT TABLE_NAME
+  FROM information_schema.TABLES
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME IN ('SessionGroup', 'sessiongroup', 'session_group')
+  ORDER BY (TABLE_NAME = 'SessionGroup') DESC
+  LIMIT 1
+);
+
+-- 为已存在的分组表补齐唯一索引（若不存在）
+SET @has_group_unique := (
+  SELECT COUNT(*)
+  FROM information_schema.STATISTICS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = @group_table
+    AND INDEX_NAME = 'SessionGroup_userId_name_key'
+);
+
+SET @add_group_unique_sql := IF(
+  @group_table IS NULL OR @has_group_unique > 0,
+  'SELECT 1',
+  CONCAT('CREATE UNIQUE INDEX `SessionGroup_userId_name_key` ON `', @group_table, '`(`userId`, `name`)'
+));
+
+PREPARE stmt_add_group_unique FROM @add_group_unique_sql;
+EXECUTE stmt_add_group_unique;
+DEALLOCATE PREPARE stmt_add_group_unique;
 
 -- 3. 解析会话表名（兼容 Session / session）
 SET @session_table := (
@@ -83,8 +113,8 @@ SET @has_group_idx := (
 SET @add_index_sql := IF(
   @session_table IS NULL OR @has_group_idx > 0,
   'SELECT 1',
-  CONCAT('CREATE INDEX `Session_userId_groupId_idx` ON `', @session_table, '`(`userId`, `groupId`)')
-);
+  CONCAT('CREATE INDEX `Session_userId_groupId_idx` ON `', @session_table, '`(`userId`, `groupId`)'
+));
 
 PREPARE stmt_add_index FROM @add_index_sql;
 EXECUTE stmt_add_index;
@@ -100,11 +130,11 @@ SET @has_fk := (
 );
 
 SET @add_fk_sql := IF(
-  @session_table IS NULL OR @has_fk > 0,
+  @session_table IS NULL OR @group_table IS NULL OR @has_fk > 0,
   'SELECT 1',
   CONCAT(
     'ALTER TABLE `', @session_table, '` ADD CONSTRAINT `Session_groupId_fkey` ',
-    'FOREIGN KEY (`groupId`) REFERENCES `SessionGroup`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+    'FOREIGN KEY (`groupId`) REFERENCES `', @group_table, '`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
   )
 );
 

@@ -88,6 +88,7 @@ model SessionGroup {
 
   @@index([userId, sortOrder])
   @@index([userId, name])
+  @@unique([userId, name])
 }
 
 model Message {

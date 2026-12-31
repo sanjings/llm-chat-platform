@@ -265,14 +265,21 @@ export class SessionService {
     });
     const sortOrder = (max._max.sortOrder ?? -1) + 1;
 
-    return this.prisma.sessionGroup.create({
-      data: {
-        userId,
-        name: trimmed,
-        color,
-        sortOrder
+    try {
+      return await this.prisma.sessionGroup.create({
+        data: {
+          userId,
+          name: trimmed,
+          color,
+          sortOrder
+        }
+      });
+    } catch (err) {
+      if (err && typeof err === 'object' && 'code' in err && (err as { code?: string }).code === 'P2002') {
+        throw new BadRequestException('已有同名分组');
       }
-    });
+      throw err;
+    }
   }
 
   async updateGroup(id: string, userId: string, name?: string, color?: string) {
@@ -297,10 +304,17 @@ export class SessionService {
     }
     if (color !== undefined) data.color = color;
 
-    return this.prisma.sessionGroup.update({
-      where: { id },
-      data
-    });
+    try {
+      return await this.prisma.sessionGroup.update({
+        where: { id },
+        data
+      });
+    } catch (err) {
+      if (err && typeof err === 'object' && 'code' in err && (err as { code?: string }).code === 'P2002') {
+        throw new BadRequestException('已有同名分组');
+      }
+      throw err;
+    }
   }
 
   async deleteGroup(id: string, userId: string) {
@@ -311,12 +325,14 @@ export class SessionService {
     if (!group) throw new BadRequestException('分组不存在');
     if (group.userId !== userId) throw new ForbiddenException('无权操作该分组');
 
-    // 解散会话：将组内会话 groupId 置空（SetNull 兜底）
-    await this.prisma.session.updateMany({
-      where: { groupId: id, userId },
-      data: { groupId: null }
+    return this.prisma.$transaction(async (tx) => {
+      // 解散会话：将组内会话 groupId 置空（SetNull 兜底）
+      await tx.session.updateMany({
+        where: { groupId: id, userId },
+        data: { groupId: null }
+      });
+      return tx.sessionGroup.delete({ where: { id } });
     });
-    return this.prisma.sessionGroup.delete({ where: { id } });
   }
 
   async moveSessionToGroup(sessionId: string, userId: string, groupId: string | null) {
