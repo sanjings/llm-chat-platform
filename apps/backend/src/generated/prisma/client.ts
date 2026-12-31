@@ -55,6 +55,11 @@ export type User = Prisma.UserModel
  */
 export type UserProviderKey = Prisma.UserProviderKeyModel
 /**
+ * Model SessionGroup
+ * 
+ */
+export type SessionGroup = Prisma.SessionGroupModel
+/**
  * Model Message
  * 
  */

@@ -12,11 +12,18 @@ import {
 } from '../dtos/session-response.dto';
 import {
   BatchDeleteSessionsDto,
+  CreateSessionDto,
   PinSessionDto,
   SessionDto,
   SessionListQueryDto,
   UpdateSessionSystemPromptDto
 } from '../dtos/session.dto';
+import {
+  CreateSessionGroupDto,
+  MoveSessionToGroupDto,
+  SetSessionGroupDto,
+  UpdateSessionGroupDto
+} from '../dtos/session-group.dto';
 import { SessionService } from '../services/session.service';
 
 @Controller('session')
@@ -49,10 +56,85 @@ export class SessionController {
     return this.sessionService.findOne(id, user.sub);
   }
 
+  // ---------- 会话分组 ----------
+
+  @Get('group/list')
+  @ApiOperation({ summary: '获取当前用户的会话分组列表' })
+  @ApiOkResponse({ description: '分组列表' })
+  async getGroupList(@CurrentUser() user: JwtPayload) {
+    return this.sessionService.listGroups(user.sub);
+  }
+
+  @Get('groups')
+  @ApiOperation({ summary: '获取当前用户的会话分组列表（别名）' })
+  async getGroupsAlias(@CurrentUser() user: JwtPayload) {
+    return this.sessionService.listGroups(user.sub);
+  }
+
+  @Post('group/create')
+  @ApiOperation({ summary: '新建会话分组' })
+  @ApiBody({ type: CreateSessionGroupDto })
+  @ApiOkResponse({ description: '创建成功' })
+  async createGroup(@Body() body: CreateSessionGroupDto, @CurrentUser() user: JwtPayload) {
+    return this.sessionService.createGroup(user.sub, body.name, body.color);
+  }
+
+  @Post('groups/create')
+  @ApiOperation({ summary: '新建会话分组（别名）' })
+  @ApiBody({ type: CreateSessionGroupDto })
+  async createGroupAlias(@Body() body: CreateSessionGroupDto, @CurrentUser() user: JwtPayload) {
+    return this.sessionService.createGroup(user.sub, body.name, body.color);
+  }
+
+  @Post('group/update')
+  @ApiOperation({ summary: '重命名或更换分组颜色' })
+  @ApiBody({ type: UpdateSessionGroupDto })
+  @ApiOkResponse({ description: '更新成功' })
+  async updateGroup(@Body() body: UpdateSessionGroupDto, @CurrentUser() user: JwtPayload) {
+    return this.sessionService.updateGroup(body.id, user.sub, body.name, body.color);
+  }
+
+  @Put('group/:id')
+  @ApiOperation({ summary: '重命名或更换分组颜色（REST 风格）' })
+  @ApiBody({ type: UpdateSessionGroupDto })
+  async updateGroupRest(@Param('id') id: string, @Body() body: UpdateSessionGroupDto, @CurrentUser() user: JwtPayload) {
+    return this.sessionService.updateGroup(id, user.sub, body.name, body.color);
+  }
+
+  @Delete('group/delete/:id')
+  @ApiOperation({ summary: '删除分组（仅解散，不删除会话）' })
+  @ApiOkResponse({ description: '删除成功' })
+  async deleteGroup(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
+    return this.sessionService.deleteGroup(id, user.sub);
+  }
+
+  @Delete('groups/:id')
+  @ApiOperation({ summary: '删除分组（别名）' })
+  async deleteGroupAlias(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
+    return this.sessionService.deleteGroup(id, user.sub);
+  }
+
+  @Post('group/move-session')
+  @ApiOperation({ summary: '将已有会话移入/移出分组' })
+  @ApiBody({ type: MoveSessionToGroupDto })
+  @ApiOkResponse({ description: '更新成功', type: SessionItemDto })
+  async moveSessionToGroup(@Body() body: MoveSessionToGroupDto, @CurrentUser() user: JwtPayload) {
+    return this.sessionService.moveSessionToGroup(body.sessionId, user.sub, body.groupId ?? null);
+  }
+
+  @Put(':id/group')
+  @ApiOperation({ summary: '设置会话所属分组（空表示移出）' })
+  @ApiBody({ type: SetSessionGroupDto })
+  @ApiOkResponse({ description: '更新成功', type: SessionItemDto })
+  async setSessionGroup(@Param('id') id: string, @Body() body: SetSessionGroupDto, @CurrentUser() user: JwtPayload) {
+    const groupId = body?.groupId ?? null;
+    return this.sessionService.moveSessionToGroup(id, user.sub, groupId);
+  }
+
   @Post('create')
   @ApiOperation({ summary: '创建会话' })
   @ApiOkResponse({ description: '创建成功', type: SessionItemDto })
-  async createSession(@Body() body: { title?: string; systemPrompt?: string | null }, @CurrentUser() user: JwtPayload) {
+  async createSession(@Body() body: CreateSessionDto, @CurrentUser() user: JwtPayload) {
     return this.sessionService.createSession(user.sub, body?.title, undefined, body?.systemPrompt ?? undefined);
   }
 
