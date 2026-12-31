@@ -1,5 +1,5 @@
 import { CheckOutlined, CopyOutlined, ReloadOutlined, ShareAltOutlined, StopOutlined } from '@ant-design/icons';
-import { Button, Modal } from 'antd';
+import { App as AntdApp, Button, Modal } from 'antd';
 import { memo, useEffect, useRef, useState } from 'react';
 import Markdown from '@/components/Markdown';
 import { useAppStore, selectResolvedTheme } from '@/store/app';
@@ -50,6 +50,16 @@ const ReasoningBlock = ({ text, generating }: { text: string; generating: boolea
     </details>
   );
 };
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('image load failed'));
+    image.src = src;
+  });
+}
 
 function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   const result: string[] = [];
@@ -105,6 +115,7 @@ const MsgItem = ({
   const [shareOpen, setShareOpen] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
   const resolvedTheme = useAppStore(selectResolvedTheme);
+  const { message: antdMessage } = AntdApp.useApp();
 
   useEffect(() => {
     return () => {
@@ -259,6 +270,13 @@ const MsgItem = ({
     canvas.height = height;
     const ctx2 = canvas.getContext('2d');
     if (!ctx2) return null;
+    const iconSrc = resolvedTheme === 'dark' ? '/vento-dark-64x64.png' : '/vento-light-64x64.png';
+    let icon: HTMLImageElement | null = null;
+    try {
+      icon = await loadImage(iconSrc);
+    } catch {
+      icon = null;
+    }
     const grad = ctx2.createLinearGradient(0, 0, width, height);
     grad.addColorStop(0, resolvedTheme === 'dark' ? '#1b2a42' : '#e8eefa');
     grad.addColorStop(1, resolvedTheme === 'dark' ? '#171a21' : '#ffffff');
@@ -271,9 +289,14 @@ const MsgItem = ({
       ctx2.fillText(line, padding, y);
       y += lineHeight;
     }
+    const footerY = height - padding;
+    const iconSize = 16 * scale;
+    if (icon) {
+      ctx2.drawImage(icon, padding, footerY - iconSize, iconSize, iconSize);
+    }
     ctx2.fillStyle = resolvedTheme === 'dark' ? '#a1a8b8' : '#525866';
     ctx2.font = `${11 * scale}px sans-serif`;
-    ctx2.fillText('Vento · 由 AI 生成，仅供参考', padding, height - padding);
+    ctx2.fillText('Vento · 由 AI 生成，仅供参考', padding + (icon ? iconSize + 6 * scale : 0), footerY);
     return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), 'image/png'));
   };
 
@@ -292,13 +315,19 @@ const MsgItem = ({
 
   const handleCopyShareImage = async () => {
     const blob = await renderShareCardCanvas();
-    if (!blob) return;
+    if (!blob) {
+      antdMessage.error('复制图片失败');
+      return;
+    }
     try {
       if (navigator.clipboard?.write) {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        antdMessage.success('已复制图片');
+      } else {
+        antdMessage.error('当前环境不支持复制图片');
       }
     } catch {
-      // ignore
+      antdMessage.error('复制图片失败');
     }
   };
 
@@ -410,16 +439,6 @@ const MsgItem = ({
                     onClick={() => void handleCopyPlainText()}>
                     {plainCopied ? <CheckOutlined /> : <CopyOutlined />}
                     <span>{plainCopied ? '已复制' : '复制纯文本'}</span>
-                  </button>
-                ) : null}
-                {canCopyAssistant ? (
-                  <button
-                    type="button"
-                    className="message-item__action"
-                    aria-label="复制 Markdown"
-                    onClick={() => void handleCopyAssistant()}>
-                    <CopyOutlined />
-                    <span>复制 Markdown</span>
                   </button>
                 ) : null}
                 {canCopyAssistant ? (

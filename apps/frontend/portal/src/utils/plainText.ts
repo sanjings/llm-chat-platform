@@ -21,9 +21,6 @@ export const stripMarkdownToPlainText = (markdown: string): string => {
   return text.trim();
 };
 
-export const toPlainText = stripMarkdownToPlainText;
-export const stripMarkdown = stripMarkdownToPlainText;
-export const markdownToPlainText = stripMarkdownToPlainText;
 export const SHARE_CARD_MAX_CHARS = 600;
 
 export const truncateForShareCard = (text: string, maxChars = SHARE_CARD_MAX_CHARS): string => {
