@@ -13,6 +13,13 @@ export class SessionItemDto {
 
   @ApiPropertyOptional({
     type: String,
+    nullable: true,
+    description: '会话系统提示词，上限 2000 字，调用 LLM 时注入为 system 消息'
+  })
+  systemPrompt?: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
     format: 'date-time',
     nullable: true,
     description: '会话置顶时间；非空表示已置顶，列表内置顶项按此时间倒序排列'

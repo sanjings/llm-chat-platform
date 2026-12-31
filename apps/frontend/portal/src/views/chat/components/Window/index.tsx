@@ -67,6 +67,8 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
   const [curModel, setCurModel] = useState<string>(DEFAULT_MODEL_ID);
   const [exporting, setExporting] = useState(false);
   const { message } = AntdApp.useApp();
+  const [systemPrompt, setSystemPrompt] = useState<string | null>(curSession?.systemPrompt ?? null);
+  const [draftSystemPrompt, setDraftSystemPrompt] = useState<string | null>(null);
   const sessionId = curSession?.id ?? null;
   const sessionKey = sessionId ?? DRAFT_SESSION_KEY;
   const chatBoxRef = useRef<ChatBoxRef>(null);
@@ -85,6 +87,11 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
   const exportDisabledReason = streaming ? '正在生成回复，请等待完成后导出' : '当前暂无可导出的对话内容';
 
   useEffect(() => {
+    setSystemPrompt(curSession?.systemPrompt ?? null);
+    if (sessionId) setDraftSystemPrompt(null);
+  }, [curSession?.id, curSession?.systemPrompt, sessionId]);
+
+  useEffect(() => {
     setActiveSessionId(sessionId);
     if (!sessionId) {
       return;
@@ -94,10 +101,17 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
 
   const handleSend = async (text: string) => {
     const modelForRequest = curSession?.llmModelId?.trim() || curModel;
-    const sendTask = sendMessage(sessionId, text, modelForRequest, ResponseFormatType.MARKDOWN, {
-      onSessionCreated,
-      onSessionUpdated
-    });
+    const sendTask = sendMessage(
+      sessionId,
+      text,
+      modelForRequest,
+      ResponseFormatType.MARKDOWN,
+      {
+        onSessionCreated,
+        onSessionUpdated
+      },
+      sessionId ? undefined : (draftSystemPrompt ?? undefined)
+    );
     requestAnimationFrame(() => {
       chatBoxRef.current?.scrollToBottom();
     });
@@ -157,6 +171,7 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
               sessionId={sessionId}
               messages={messages}
               modelId={curSession?.llmModelId?.trim() || curModel}
+              systemPrompt={sessionId ? systemPrompt : draftSystemPrompt}
               onSessionUpdated={onSessionUpdated}
             />
           )
@@ -187,6 +202,15 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
                 onChange={setCurModel}
               />
             }
+            systemPrompt={sessionId ? systemPrompt : draftSystemPrompt}
+            onSystemPromptChange={(value) => {
+              if (sessionId) {
+                setSystemPrompt(value);
+                onSessionUpdated();
+              } else {
+                setDraftSystemPrompt(value);
+              }
+            }}
           />
           {!isEmptyView && <p className="ai-tip">内容由 AI 生成，请仔细甄别</p>}
         </div>

@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
-import { SessionService } from 'src/modules/session/services/session.service';
+import { SessionService, SESSION_SYSTEM_PROMPT_MAX_LENGTH } from 'src/modules/session/services/session.service';
 import { PrismaService } from 'src/infrastructure/database/prisma.service';
 import { lowerCaseToRole, roleToLowerCase } from 'src/utils/role.utils';
 import type { ResponseFormatWire } from '../dtos/chat.dto';
@@ -386,11 +386,13 @@ export class ChatService {
     role: string,
     content: string,
     sessionId?: string,
-    opts?: { llmModelId?: string; reasoning?: string }
+    opts?: { llmModelId?: string; reasoning?: string; systemPrompt?: string }
   ) {
     let realSessionId = sessionId?.trim() || undefined;
     if (!realSessionId || !(await this.sessionService.existSession(realSessionId, userId))) {
-      const newSession = await this.sessionService.createSession(userId, content, opts?.llmModelId);
+      const newSession = opts?.systemPrompt
+        ? await this.sessionService.createSession(userId, content, opts.llmModelId, opts.systemPrompt)
+        : await this.sessionService.createSession(userId, content, opts?.llmModelId);
       realSessionId = newSession.id;
     } else if (opts?.llmModelId?.trim()) {
       await this.sessionService.setSessionLlmModelIdIfNull(realSessionId, userId, opts.llmModelId.trim());
@@ -421,12 +423,14 @@ export class ChatService {
     sessionId?: string,
     modelId?: string,
     responseFormat?: ResponseFormat,
-    rewriteFields?: ChatRewriteFields
+    rewriteFields?: ChatRewriteFields,
+    systemPrompt?: string
   ) {
     const requestedSessionId = sessionId?.trim() || undefined;
     let effectiveSessionId = requestedSessionId;
     let boundModelId: string | null = null;
     let sessionFound = false;
+    let boundSystemPrompt: string | null = null;
     if (effectiveSessionId) {
       const binding = await this.sessionService.findSessionForChat(userId, effectiveSessionId);
       if (!binding) {
@@ -434,8 +438,17 @@ export class ChatService {
       } else {
         sessionFound = true;
         boundModelId = binding.llmModelId?.trim() || null;
+        boundSystemPrompt = binding.systemPrompt?.trim() || null;
       }
     }
+
+    const systemPromptProvided = systemPrompt !== undefined;
+    const requestedSystemPrompt = systemPromptProvided ? systemPrompt?.trim() || '' : undefined;
+    if (requestedSystemPrompt && requestedSystemPrompt.length > SESSION_SYSTEM_PROMPT_MAX_LENGTH) {
+      throw new BadRequestException(`系统提示词不能超过 ${SESSION_SYSTEM_PROMPT_MAX_LENGTH} 字`);
+    }
+    const effectiveSystemPrompt =
+      requestedSystemPrompt !== undefined ? requestedSystemPrompt || null : boundSystemPrompt;
 
     const reqModel = modelId?.trim();
     if (boundModelId && reqModel && reqModel.toLowerCase() !== boundModelId.toLowerCase()) {
@@ -446,7 +459,10 @@ export class ChatService {
     const { provider, model } = this.resolveLlmFromRequest(effectiveModelInput);
     const { key, source } = await this.resolveApiKeyFor(provider, userId);
 
-    const normalizedMessages = this.normalizeContext(messages, resolveContextBudget(model), responseFormat);
+    const messagesForContext = effectiveSystemPrompt
+      ? [{ role: 'system', content: effectiveSystemPrompt }, ...messages]
+      : messages;
+    const normalizedMessages = this.normalizeContext(messagesForContext, resolveContextBudget(model), responseFormat);
     const userContent = normalizedMessages[normalizedMessages.length - 1].content;
     const persistModelId = boundModelId ? undefined : reqModel || model;
 
@@ -480,8 +496,14 @@ export class ChatService {
     }
 
     const msg = await this.sendMsg(userId, 'user', userContent, effectiveSessionId, {
-      llmModelId: persistModelId
+      llmModelId: persistModelId,
+      systemPrompt: effectiveSystemPrompt ?? undefined
     });
+
+    // 已有会话且请求显式提供系统提示词时，同步更新（含清空）。
+    if (systemPromptProvided && effectiveSessionId) {
+      await this.sessionService.updateSystemPrompt?.(effectiveSessionId, userId, requestedSystemPrompt ?? null);
+    }
     const realSessionId = msg.sessionId;
     try {
       const stream = await this.openProviderStream(provider, model, normalizedMessages, key);

@@ -9,11 +9,14 @@ import {
 } from 'src/common/pagination/message-cursor.util';
 import { sessionSearchWhere } from '../utils/session-search';
 
+export const SESSION_SYSTEM_PROMPT_MAX_LENGTH = 2000;
+
 const SESSION_ITEM_SELECT = {
   id: true,
   title: true,
   llmModelId: true,
   pinnedAt: true,
+  systemPrompt: true,
   createTime: true,
   updateTime: true
 } as const;
@@ -101,21 +104,47 @@ export class SessionService {
     };
   }
 
-  async createSession(userId: string, firstMsg?: string, llmModelId?: string) {
+  async createSession(userId: string, firstMsg?: string, llmModelId?: string, systemPrompt?: string) {
     const title = (firstMsg || '新对话').trim().slice(0, 20) || '新对话';
     const mid = llmModelId?.trim();
+    const sp = systemPrompt?.trim();
+    if (sp && sp.length > SESSION_SYSTEM_PROMPT_MAX_LENGTH) {
+      throw new BadRequestException(`系统提示词不能超过 ${SESSION_SYSTEM_PROMPT_MAX_LENGTH} 字`);
+    }
     return this.prisma.session.create({
-      data: { title, userId, ...(mid ? { llmModelId: mid } : {}) }
+      data: {
+        title,
+        userId,
+        ...(mid ? { llmModelId: mid } : {}),
+        ...(sp ? { systemPrompt: sp } : {})
+      }
     });
   }
 
   /** 流式对话前解析会话是否属于当前用户及其已绑定模型 */
-  async findSessionForChat(userId: string, sessionId: string): Promise<{ llmModelId: string | null } | null> {
+  async findSessionForChat(
+    userId: string,
+    sessionId: string
+  ): Promise<{ llmModelId: string | null; systemPrompt: string | null } | null> {
     const row = await this.prisma.session.findFirst({
       where: { id: sessionId, userId },
-      select: { llmModelId: true }
+      select: { llmModelId: true, systemPrompt: true }
     });
-    return row ? { llmModelId: row.llmModelId } : null;
+    return row ? { llmModelId: row.llmModelId, systemPrompt: row.systemPrompt } : null;
+  }
+
+  /** 更新会话系统提示词；传 null 或空字符串表示清除。 */
+  async updateSystemPrompt(id: string, userId: string, systemPrompt: string | null) {
+    await this.assertSessionOwner(id, userId);
+    const sp = systemPrompt?.trim() || null;
+    if (sp && sp.length > SESSION_SYSTEM_PROMPT_MAX_LENGTH) {
+      throw new BadRequestException(`系统提示词不能超过 ${SESSION_SYSTEM_PROMPT_MAX_LENGTH} 字`);
+    }
+    return this.prisma.session.update({
+      where: { id },
+      data: { systemPrompt: sp },
+      select: SESSION_ITEM_SELECT
+    });
   }
 
   /** 旧数据或首条流式前：仅在尚未绑定时写入模型 */

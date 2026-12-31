@@ -53,12 +53,14 @@ const MsgItem = ({
   msg,
   sessionId,
   modelId,
+  systemPrompt,
   hasFollowing = false,
   onSessionUpdated
 }: {
   msg: Message;
   sessionId: string | null;
   modelId?: string;
+  systemPrompt?: string | null;
   hasFollowing?: boolean;
   onSessionUpdated?: () => void;
 }) => {
@@ -129,10 +131,17 @@ const MsgItem = ({
     setBusy(true);
     try {
       if (sessionId && isPersistedMessageId(msg.id)) {
-        await sendMessage(sessionId, '', modelId, ResponseFormatType.MARKDOWN, {
-          regenerateAssistantMessageId: msg.id,
-          onSessionUpdated
-        });
+        await sendMessage(
+          sessionId,
+          '',
+          modelId,
+          ResponseFormatType.MARKDOWN,
+          {
+            regenerateAssistantMessageId: msg.id,
+            onSessionUpdated
+          },
+          systemPrompt ?? undefined
+        );
       } else {
         const messages = useChatStore.getState().messagesBySession[sessionKey] || [];
         const index = messages.findIndex((item) => item.localId === msg.localId || item.id === msg.id);
@@ -144,9 +153,16 @@ const MsgItem = ({
           }
         }
         if (lastUserContent) {
-          await sendMessage(sessionId, lastUserContent, modelId, ResponseFormatType.MARKDOWN, {
-            onSessionUpdated
-          });
+          await sendMessage(
+            sessionId,
+            lastUserContent,
+            modelId,
+            ResponseFormatType.MARKDOWN,
+            {
+              onSessionUpdated
+            },
+            systemPrompt ?? undefined
+          );
         }
       }
     } finally {
