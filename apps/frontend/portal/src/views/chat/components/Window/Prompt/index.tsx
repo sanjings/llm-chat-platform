@@ -175,8 +175,7 @@ export default function ChatInput({
 
   const savedPrompt = (systemPrompt ?? '').trim();
   const presetName =
-    SYSTEM_PROMPT_PRESETS.find((item) => item.text === savedPrompt)?.name ||
-    (savedPrompt ? '自定义' : '');
+    SYSTEM_PROMPT_PRESETS.find((item) => item.text === savedPrompt)?.name || (savedPrompt ? '自定义' : '');
   const spTagLabel = savedPrompt ? `✦ ${presetName}` : '✦ 系统提示词';
 
   const spOverLimit = spDraft.length > SYSTEM_PROMPT_MAX_LENGTH;
@@ -313,12 +312,7 @@ export default function ChatInput({
         </div>
       </div>
 
-      <Modal
-        open={spOpen}
-        title="会话系统提示词"
-        onCancel={() => setSpOpen(false)}
-        footer={null}
-        destroyOnHidden>
+      <Modal open={spOpen} title="会话系统提示词" onCancel={() => setSpOpen(false)} footer={null} destroyOnHidden>
         <div className="mb">
           <div className="presets">
             {SYSTEM_PROMPT_PRESETS.map((preset) => (
@@ -344,7 +338,9 @@ export default function ChatInput({
               {spDraft.length.toLocaleString()} / {SYSTEM_PROMPT_MAX_LENGTH.toLocaleString()}
             </b>
           </div>
-          {spOverLimit ? <div style={{ color: 'var(--danger-color)', fontSize: 12 }}>超出 2,000 字上限，请精简后保存</div> : null}
+          {spOverLimit ? (
+            <div style={{ color: 'var(--danger-color)', fontSize: 12 }}>超出 2,000 字上限，请精简后保存</div>
+          ) : null}
         </div>
         <div className="mf">
           {savedPrompt ? (
