@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type DragEvent } from 'react';
-import { Button } from 'antd';
+import { App as AntdApp, Button, Input, Modal } from 'antd';
 import { ArrowUpOutlined, PaperClipOutlined, PauseOutlined } from '@ant-design/icons';
 import './index.scss';
 import { DRAFT_SESSION_KEY, useChatStore } from '@/store/chat';
@@ -13,16 +13,52 @@ import {
   buildFileBlocks,
   type AttachedFile
 } from '@/utils/fileContext';
+import { requestSessionUpdateSystemPrompt } from '@/services/api/session';
+
+const SYSTEM_PROMPT_MAX_LENGTH = 2000;
+
+const SYSTEM_PROMPT_PRESETS: { key: string; name: string; description: string; text: string }[] = [
+  { key: 'none', name: '无', description: '不附加指令', text: '' },
+  {
+    key: 'translate',
+    name: '翻译助手',
+    description: '中英互译，保留格式',
+    text: '你是一名专业翻译。将用户输入在中英文之间互译，保留原有 Markdown 与代码块，不额外解释。'
+  },
+  {
+    key: 'review',
+    name: '代码审查',
+    description: '指出问题并给出修改',
+    text: '你是一名资深代码审查员。指出代码中的问题、风险与改进点，并给出具体的修改建议。'
+  },
+  {
+    key: 'concise',
+    name: '简洁回答',
+    description: '先结论，少铺垫',
+    text: '请简洁回答：先给结论，再给必要依据，避免冗长铺垫。'
+  },
+  {
+    key: 'polish',
+    name: '写作润色',
+    description: '保持原意优化表达',
+    text: '你是一名写作编辑。在保持原意的前提下优化表达，提升清晰度与流畅度。'
+  }
+];
 
 export default function ChatInput({
   sessionId,
   onSend,
-  modelPicker
+  modelPicker,
+  systemPrompt,
+  onSystemPromptChange
 }: {
   sessionId: string | null;
   onSend: (msg: string) => void;
   modelPicker?: ReactNode;
+  systemPrompt?: string | null;
+  onSystemPromptChange?: (value: string | null) => void;
 }) {
+  const { message } = AntdApp.useApp();
   const sessionKey = sessionId ?? DRAFT_SESSION_KEY;
   const replying = useChatStore((state) => state.streamBySession[sessionKey]?.status === 'streaming');
   const stopSessionStream = useChatStore((state) => state.stopSessionStream);
@@ -34,6 +70,10 @@ export default function ChatInput({
   const [filesBySession, setFilesBySession] = useState<Record<string, AttachedFile[]>>({});
   const [errorsBySession, setErrorsBySession] = useState<Record<string, string | null>>({});
   const [dragOver, setDragOver] = useState(false);
+  const [spOpen, setSpOpen] = useState(false);
+  const [spDraft, setSpDraft] = useState(systemPrompt ?? '');
+  const [spSaving, setSpSaving] = useState(false);
+
   const text = drafts[sessionKey] ?? '';
   const files = filesBySession[sessionKey] ?? [];
   const error = errorsBySession[sessionKey] ?? null;
@@ -44,6 +84,10 @@ export default function ChatInput({
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [text, sessionKey]);
+
+  useLayoutEffect(() => {
+    if (spOpen) setSpDraft(systemPrompt ?? '');
+  }, [spOpen, systemPrompt]);
 
   const updateText = (value: string) => {
     setDrafts((prev) => ({ ...prev, [sessionKey]: value }));
@@ -107,7 +151,6 @@ export default function ChatInput({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !composingRef.current) {
-      // Backspace on empty input focuses last capsule: handled separately not here
       e.preventDefault();
       send();
     }
@@ -129,6 +172,49 @@ export default function ChatInput({
   };
 
   const disableAttach = files.length >= MAX_FILES;
+
+  const savedPrompt = (systemPrompt ?? '').trim();
+  const presetName =
+    SYSTEM_PROMPT_PRESETS.find((item) => item.text === savedPrompt)?.name ||
+    (savedPrompt ? '自定义' : '');
+  const spTagLabel = savedPrompt ? `✦ ${presetName}` : '✦ 系统提示词';
+
+  const spOverLimit = spDraft.length > SYSTEM_PROMPT_MAX_LENGTH;
+  const spNearLimit = spDraft.length >= Math.floor(SYSTEM_PROMPT_MAX_LENGTH * 0.9);
+  const spCountClass = spOverLimit ? 'e' : spNearLimit ? 'w' : '';
+
+  const handleSaveSystemPrompt = async () => {
+    const value = spDraft.trim() ? spDraft.trim() : null;
+    setSpSaving(true);
+    try {
+      if (sessionId) {
+        const updated = await requestSessionUpdateSystemPrompt(sessionId, value);
+        onSystemPromptChange?.(updated?.data?.systemPrompt ?? value);
+      } else {
+        onSystemPromptChange?.(value);
+      }
+      setSpOpen(false);
+    } catch (error) {
+      message.error('保存系统提示词失败');
+    } finally {
+      setSpSaving(false);
+    }
+  };
+
+  const handleClearSystemPrompt = async () => {
+    setSpDraft('');
+    try {
+      if (sessionId) {
+        const updated = await requestSessionUpdateSystemPrompt(sessionId, null);
+        onSystemPromptChange?.(updated?.data?.systemPrompt ?? null);
+      } else {
+        onSystemPromptChange?.(null);
+      }
+      setSpOpen(false);
+    } catch (error) {
+      message.error('清除系统提示词失败');
+    }
+  };
 
   return (
     <div
@@ -197,6 +283,13 @@ export default function ChatInput({
               {files.length}/{MAX_FILES}
             </span>
           </button>
+          <button
+            type="button"
+            className={`sp-tag ${savedPrompt ? 'on' : ''}`}
+            onClick={() => setSpOpen(true)}
+            title={savedPrompt ? savedPrompt.slice(0, 60) : '系统提示词'}>
+            {spTagLabel}
+          </button>
         </div>
         <div className="actions-right">
           {replying ? (
@@ -219,6 +312,52 @@ export default function ChatInput({
           )}
         </div>
       </div>
+
+      <Modal
+        open={spOpen}
+        title="会话系统提示词"
+        onCancel={() => setSpOpen(false)}
+        footer={null}
+        destroyOnHidden>
+        <div className="mb">
+          <div className="presets">
+            {SYSTEM_PROMPT_PRESETS.map((preset) => (
+              <button
+                key={preset.key}
+                type="button"
+                className={`pre ${spDraft === preset.text ? 'on' : ''}`}
+                onClick={() => setSpDraft(preset.text)}>
+                {preset.name}
+                <small>{preset.description}</small>
+              </button>
+            ))}
+          </div>
+          <Input.TextArea
+            className="ta"
+            value={spDraft}
+            onChange={(e) => setSpDraft(e.target.value)}
+            autoSize={{ minRows: 4, maxRows: 8 }}
+          />
+          <div className="cnt">
+            <span>仅对当前会话生效，修改后从下一条消息起生效</span>
+            <b className={spCountClass}>
+              {spDraft.length.toLocaleString()} / {SYSTEM_PROMPT_MAX_LENGTH.toLocaleString()}
+            </b>
+          </div>
+          {spOverLimit ? <div style={{ color: 'var(--danger-color)', fontSize: 12 }}>超出 2,000 字上限，请精简后保存</div> : null}
+        </div>
+        <div className="mf">
+          {savedPrompt ? (
+            <Button type="text" danger onClick={handleClearSystemPrompt} style={{ marginRight: 'auto' }}>
+              清除
+            </Button>
+          ) : null}
+          <Button onClick={() => setSpOpen(false)}>取消</Button>
+          <Button type="primary" onClick={handleSaveSystemPrompt} disabled={spOverLimit || spSaving} loading={spSaving}>
+            保存
+          </Button>
+        </div>
+      </Modal>
     </div>
   );
 }

@@ -56,6 +56,7 @@ export async function requestChat(
     onSessionId?: (sessionId: string) => void;
     editUserMessageId?: number;
     regenerateAssistantMessageId?: number;
+    systemPrompt?: string;
   }
 ) {
   const token = safeParse(getCache('STORE_USER'))?.state?.token;
@@ -74,7 +75,8 @@ export async function requestChat(
       ...(options?.editUserMessageId != null ? { editUserMessageId: options.editUserMessageId } : {}),
       ...(options?.regenerateAssistantMessageId != null
         ? { regenerateAssistantMessageId: options.regenerateAssistantMessageId }
-        : {})
+        : {}),
+      ...(options?.systemPrompt != null ? { systemPrompt: options.systemPrompt } : {})
     })
   });
   const contentType = res.headers.get('content-type') || '';

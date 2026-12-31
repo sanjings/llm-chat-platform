@@ -4,7 +4,13 @@ import type { RequestSessionListResponse } from '@/services/swagger/session';
 export type SessionItem = RequestSessionListResponse['list'][number] & {
   /** 会话置顶时间；非空表示已置顶 */
   pinnedAt?: string | null;
+  /** 会话系统提示词；空表示未设置 */
+  systemPrompt?: string | null;
 };
+
+/** 更新会话系统提示词（传空或 null 清除）。 */
+export const requestSessionUpdateSystemPrompt = (id: string, systemPrompt: string | null) =>
+  requestPost<SessionItem>('/api/session/system-prompt/update', { id, systemPrompt });
 
 export type SessionListPageResponse = Omit<RequestSessionListResponse, 'list'> & {
   list: SessionItem[];

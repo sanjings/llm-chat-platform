@@ -67,7 +67,8 @@ type ChatState = {
     text: string,
     modelId?: string,
     responseFormat?: ResponseFormatType,
-    options?: SendMessageOptions
+    options?: SendMessageOptions,
+    systemPrompt?: string
   ) => Promise<void>;
   stopSessionStream: (sessionId: string | null) => void;
 };
@@ -320,7 +321,14 @@ export const useChatStore = create<ChatState>()((set, get) => {
       }
     },
 
-    sendMessage: async (sessionId, text, modelId, responseFormat = ResponseFormatType.MARKDOWN, options) => {
+    sendMessage: async (
+      sessionId,
+      text,
+      modelId,
+      responseFormat = ResponseFormatType.MARKDOWN,
+      options,
+      systemPrompt
+    ) => {
       const editUserMessageId = options?.editUserMessageId;
       const regenerateAssistantMessageId = options?.regenerateAssistantMessageId;
       const isRewrite = editUserMessageId != null || regenerateAssistantMessageId != null;
@@ -481,7 +489,8 @@ export const useChatStore = create<ChatState>()((set, get) => {
           signal: controller.signal,
           editUserMessageId,
           regenerateAssistantMessageId,
-          // 响应头一到就登记后端会话 ID：停止按钮要用它发起协作取消（草稿会话此刻还没有 sessionId）。
+          systemPrompt,
+          // 响应头一到就登记后端会话 ID：停止按钮的协作取消要用。
           onSessionId: (createdId) => streamBackendSessionIds.set(sessionKey, createdId)
         });
 
