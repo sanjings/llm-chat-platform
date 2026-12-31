@@ -1,4 +1,5 @@
 .input-box {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -52,6 +53,124 @@
     flex-shrink: 0;
     margin-left: auto;
   }
+}
+
+.input-capsules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cap-chip {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  max-width: 200px;
+  height: 32px;
+  padding: 0 6px 0 8px;
+  font-size: 12px;
+  background: var(--sunk, #f1efeb);
+  border: 1px solid var(--border-strong, #e6e2db);
+  border-radius: 16px;
+}
+
+.cap-chip .fic {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  font-size: 8px;
+  font-weight: 700;
+  color: var(--brand, #2e64c7);
+  background: var(--brand-soft, #e8eefa);
+  border-radius: 6px;
+}
+
+.cap-chip .grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cap-chip .fn {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cap-chip .fs {
+  flex: none;
+  font-size: 12px;
+  color: var(--text-secondary, #6b665f);
+}
+
+.cap-chip .x {
+  width: 20px;
+  height: 20px;
+  color: var(--text-secondary, #6b665f);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 50%;
+}
+
+.cap-chip.err {
+  color: var(--danger, #c23b2e);
+  background: var(--danger-soft, #fbeae7);
+  border-color: var(--danger, #c23b2e);
+}
+
+.cap-chip.load {
+  border-style: dashed;
+}
+
+.input-error-hint {
+  margin: -2px 0 6px;
+  font-size: 12px;
+  color: var(--danger, #c23b2e);
+}
+
+.input-drop-hint {
+  position: absolute;
+  inset: 8px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  font-weight: 600;
+  color: var(--brand, #2e64c7);
+  background: color-mix(in srgb, var(--brand, #2e64c7) 10%, transparent);
+  border: 2px dashed var(--brand, #2e64c7);
+  border-radius: 14px;
+  backdrop-filter: blur(1px);
+}
+
+.attach-btn {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--app-text, #23211e);
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--border-strong, #e6e2db);
+  border-radius: 14px;
+}
+
+.attach-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.attach-count {
+  font-size: 11px;
+  color: var(--text-secondary, #6b665f);
 }
 
 @media screen and (max-width: 768px) {

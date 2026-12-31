@@ -22,6 +22,7 @@ import {
 import ChatMessage, { type ChatBoxRef } from './Message/index';
 import Model from './Model';
 import Prompt from './Prompt/index';
+import QuestionOutline from '@/components/QuestionOutline';
 import './index.scss';
 
 const EMPTY_MESSAGES: Message[] = [];
@@ -160,6 +161,7 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
             />
           )
         )}
+        {!isEmptyView && <QuestionOutline messages={messages} />}
         <div>
           {centeredLayout ? (
             <>
