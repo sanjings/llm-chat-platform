@@ -22,11 +22,13 @@ const ChatBox = forwardRef<
   const listRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const shouldAutoScrollRef = useRef(true);
+  const programmaticScrollRef = useRef(false);
   const frameRef = useRef<number | null>(null);
   const [distanceToBottom, setDistanceToBottom] = useState(0);
 
   const scrollToBottom = () => {
     shouldAutoScrollRef.current = true;
+    programmaticScrollRef.current = true;
     const el = listRef.current;
     if (!el) return;
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
@@ -35,6 +37,7 @@ const ChatBox = forwardRef<
 
   useLayoutEffect(() => {
     shouldAutoScrollRef.current = true;
+    programmaticScrollRef.current = false;
     const el = listRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
@@ -74,6 +77,14 @@ const ChatBox = forwardRef<
     if (!el) return;
     const threshold = 80;
     const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (programmaticScrollRef.current) {
+      if (distanceToBottom <= threshold) {
+        programmaticScrollRef.current = false;
+        shouldAutoScrollRef.current = true;
+      }
+      setDistanceToBottom(distanceToBottom);
+      return;
+    }
     shouldAutoScrollRef.current = distanceToBottom <= threshold;
     setDistanceToBottom(distanceToBottom);
   };
