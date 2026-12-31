@@ -8,7 +8,7 @@ import {
   PushpinOutlined,
   SearchOutlined
 } from '@ant-design/icons';
-import { Button, Checkbox, Dropdown, Input, message, Modal, Tooltip } from 'antd';
+import { App as AntdApp, Button, Checkbox, Dropdown, Input, Modal, Tooltip } from 'antd';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useNarrowLayout } from '@/hooks/useNarrowLayout';
@@ -62,6 +62,7 @@ export default function SessionBox({
   const removeSession = useChatStore((state) => state.removeSession);
   const { sessionId } = useParams();
   const listRef = useRef<HTMLUListElement>(null);
+  const { message } = AntdApp.useApp();
   const [state, setState] = useState<SessionListState>({
     list: [],
     total: 0,

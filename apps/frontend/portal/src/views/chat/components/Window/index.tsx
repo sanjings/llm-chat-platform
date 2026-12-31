@@ -1,5 +1,5 @@
 import { DownloadOutlined } from '@ant-design/icons';
-import { Button, Skeleton, Tooltip, Typography, message } from 'antd';
+import { App as AntdApp, Button, Skeleton, Tooltip, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_MODEL_ID, ResponseFormatType } from '@/constants/chat';
 import { useNarrowLayout } from '@/hooks/useNarrowLayout';
@@ -65,6 +65,7 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
   const resolvedTheme = useAppStore(selectResolvedTheme);
   const [curModel, setCurModel] = useState<string>(DEFAULT_MODEL_ID);
   const [exporting, setExporting] = useState(false);
+  const { message } = AntdApp.useApp();
   const sessionId = curSession?.id ?? null;
   const sessionKey = sessionId ?? DRAFT_SESSION_KEY;
   const chatBoxRef = useRef<ChatBoxRef>(null);

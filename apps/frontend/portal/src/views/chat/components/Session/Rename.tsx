@@ -1,4 +1,4 @@
-import { Input, message, Modal } from 'antd';
+import { App as AntdApp, Input, Modal } from 'antd';
 import { useEffect, useState } from 'react';
 import { requestSessionTitleUpdate } from '@/services/swagger/session';
 import { ApiResponseCode } from '@/services/request';
@@ -17,6 +17,7 @@ export default function RenameModal({
   onCancel: () => void;
 }) {
   const [title, setTitle] = useState(sessionTitle);
+  const { message } = AntdApp.useApp();
   const [confirmLoading, setConfirmLoading] = useState(false);
 
   useEffect(() => {
