@@ -22,6 +22,7 @@
     "src/utils/invalidApiKey.ts",
     "src/utils/messageRewrite.ts",
     "src/utils/exportMarkdown.ts",
-    "src/utils/codeBlock.ts"
+    "src/utils/codeBlock.ts",
+    "src/utils/fileContext.ts"
   ]
 }

@@ -7,9 +7,24 @@ import './index.scss';
 
 const RECENT_PAGE_SIZE = '8';
 
-export default function CmdK() {
+export default function CmdK({
+  open: openProp,
+  onOpenChange
+}: {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+} = {}) {
   const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const controlled = openProp !== undefined;
+  const open = controlled ? (openProp as boolean) : internalOpen;
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (controlled) onOpenChange?.(next);
+      else setInternalOpen(next);
+    },
+    [controlled, onOpenChange]
+  );
   const [query, setQuery] = useState('');
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -35,14 +50,15 @@ export default function CmdK() {
       const isCmdK = (e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K');
       if (isCmdK) {
         e.preventDefault();
-        setOpen((prev) => {
-          if (prev) return false;
+        if (open) {
+          setOpen(false);
+        } else {
           setQuery('');
           setActiveIndex(0);
           void fetchSessions('');
           setTimeout(() => inputRef.current?.focus(), 0);
-          return true;
-        });
+          setOpen(true);
+        }
         return;
       }
       if (e.key === 'Escape' && open) {
@@ -52,7 +68,7 @@ export default function CmdK() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [open, fetchSessions]);
+  }, [open, fetchSessions, setOpen]);
 
   useEffect(() => {
     if (!open) return;

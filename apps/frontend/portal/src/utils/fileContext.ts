@@ -113,7 +113,7 @@ export const buildFileBlocks = (files: AttachedFile[]): string =>
   files
     .map(
       (file) =>
-        `<<<FILE name="${escapeAttr(file.name)}" size="${file.size}" lines="${file.lines}">\n${file.content}\n<<<END FILE>>>`
+        `<<<FILE name="${escapeAttr(file.name)}" size="${file.size}" lines="${file.lines}">>>\n${file.content}\n<<<END FILE>>>`
     )
     .join('\n\n');
 

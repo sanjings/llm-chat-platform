@@ -27,12 +27,16 @@ export default function ChatPage() {
   const { sessionId } = useParams<{ sessionId: string }>();
   const activeSessionId = useChatStore((state) => state.activeSessionId);
   const stopSessionStream = useChatStore((state) => state.stopSessionStream);
+  const [cmdkOpen, setCmdkOpen] = useState(false);
+  const [listVersion, setListVersion] = useState(0);
+  const [curSession, setCurSession] = useState<Session | null>(null);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      // CmdK handles its own close; only stop when no modifier and streaming
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // CmdK 浮层打开时，Esc 只关闭浮层，不中断生成
+      if (cmdkOpen || e.defaultPrevented) return;
       const sessionKey = activeSessionId ?? sessionId ?? null;
       const stream = useChatStore.getState().streamBySession[sessionKey ?? '__draft__'];
       if (stream?.status === 'streaming') {
@@ -42,9 +46,7 @@ export default function ChatPage() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [activeSessionId, sessionId, stopSessionStream]);
-  const [listVersion, setListVersion] = useState(0);
-  const [curSession, setCurSession] = useState<Session | null>(null);
+  }, [activeSessionId, sessionId, stopSessionStream, cmdkOpen]);
 
   const handleSelectSession = useCallback((session: Session) => {
     setCurSession(session);
@@ -138,7 +140,7 @@ export default function ChatPage() {
           />
         </div>
       </main>
-      <CmdK />
+      <CmdK open={cmdkOpen} onOpenChange={setCmdkOpen} />
     </div>
   );
 }
