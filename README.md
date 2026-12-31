@@ -8,7 +8,7 @@
 
 > 说明：功能以实用为主，不追求大而全；接口与数据模型会随迭代调整，部署前请阅读下方环境与迁移步骤。
 
-仓库仍为 `sanjings/llm-chat-platform`，线上地址：`chat.sanjings.com`。
+仓库仍为 `sanjings/llm-chat-platform`，线上地址：`https://vento.sanjings.com`（旧域名 `chat.sanjings.com` 301 跳转）。
 
 ### 🔧 核心技术栈
 

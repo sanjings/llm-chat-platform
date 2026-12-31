@@ -1,0 +1,20 @@
+{
+  "name": "Vento",
+  "short_name": "Vento",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF9F7",
+  "theme_color": "#2E64C7",
+  "icons": [
+    {
+      "src": "/vento-light-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/vento-light-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
