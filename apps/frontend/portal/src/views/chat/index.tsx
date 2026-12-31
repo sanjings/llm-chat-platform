@@ -5,7 +5,9 @@ import SessionBox from './components/Session';
 import ThemeSwitch from '@/components/ThemeSwitch';
 import User from './components/User';
 import ChatWindow from './components/Window';
+import CmdK from '@/components/CmdK';
 import { useAppStore, selectResolvedTheme } from '@/store/app';
+import { useChatStore } from '@/store/chat';
 import type { SessionItem } from '@/services/api/session';
 import './index.scss';
 import { MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
@@ -23,6 +25,24 @@ export default function ChatPage() {
   const setCollapsed = useAppStore((state) => state.setCollapsed);
   const resolvedTheme = useAppStore(selectResolvedTheme);
   const { sessionId } = useParams<{ sessionId: string }>();
+  const activeSessionId = useChatStore((state) => state.activeSessionId);
+  const stopSessionStream = useChatStore((state) => state.stopSessionStream);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      // CmdK handles its own close; only stop when no modifier and streaming
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const sessionKey = activeSessionId ?? sessionId ?? null;
+      const stream = useChatStore.getState().streamBySession[sessionKey ?? '__draft__'];
+      if (stream?.status === 'streaming') {
+        e.preventDefault();
+        stopSessionStream(sessionKey);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [activeSessionId, sessionId, stopSessionStream]);
   const [listVersion, setListVersion] = useState(0);
   const [curSession, setCurSession] = useState<Session | null>(null);
 
@@ -118,6 +138,7 @@ export default function ChatPage() {
           />
         </div>
       </main>
+      <CmdK />
     </div>
   );
 }

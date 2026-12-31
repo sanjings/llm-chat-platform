@@ -1,0 +1,100 @@
+.cmdk-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.cmdk-panel {
+  width: min(560px, calc(100% - 24px));
+  overflow: hidden;
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border-strong, #e6e2db);
+  border-radius: 14px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.14);
+}
+
+.cmdk-search {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle, #e6e2db);
+}
+
+.cmdk-search-icon {
+  color: var(--text-secondary, #6b665f);
+}
+
+.cmdk-input {
+  flex: 1;
+  font-size: 14px;
+  color: var(--app-text, #23211e);
+  outline: 0;
+  background: transparent;
+  border: 0;
+}
+
+.cmdk-list {
+  max-height: 360px;
+  padding: 4px 0;
+  overflow-y: auto;
+}
+
+.cmdk-group {
+  padding: 8px 16px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary, #6b665f);
+}
+
+.cmdk-item {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 10px;
+  margin: 2px 8px;
+  color: var(--app-text, #23211e);
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.cmdk-item--active {
+  outline: 1px solid var(--brand, #2e64c7);
+  background: var(--brand-soft, #e8eefa);
+}
+
+.cmdk-item em {
+  font-style: normal;
+  background: color-mix(in srgb, var(--brand, #2e64c7) 22%, transparent);
+  border-radius: 3px;
+}
+
+.cmdk-item-meta,
+.cmdk-item-label {
+  font-size: 12px;
+  color: var(--text-secondary, #6b665f);
+}
+
+.cmdk-item-meta {
+  margin-left: auto;
+}
+
+.cmdk-empty {
+  padding: 24px;
+  color: var(--text-secondary, #6b665f);
+  text-align: center;
+}
+
+.cmdk-footer {
+  display: flex;
+  gap: 14px;
+  padding: 8px 16px;
+  font-size: 12px;
+  color: var(--text-secondary, #6b665f);
+  border-top: 1px solid var(--border-subtle, #e6e2db);
+}
