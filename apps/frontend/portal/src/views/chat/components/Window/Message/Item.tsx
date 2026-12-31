@@ -5,6 +5,7 @@ import Markdown from '@/components/Markdown';
 import { ResponseFormatType } from '@/constants/chat';
 import { DRAFT_SESSION_KEY, useChatStore, type Message } from '@/store/chat';
 import { copyTextToClipboard } from '@/utils/codeBlock';
+import { parseFileBlocks, extLabel, formatSize } from '@/utils/fileContext';
 import {
   isPersistedMessageId,
   REGENERATE_EARLIER_CONFIRM_CONTENT,
@@ -157,8 +158,14 @@ const MsgItem = ({
     .filter(Boolean)
     .join(' ');
 
+  const parsedFiles = isUser ? parseFileBlocks(msg.content || '').files : [];
+  const displayText = isUser ? parseFileBlocks(msg.content || '').text : msg.content || '';
+
   return (
-    <div className={className} style={{ alignSelf: isUser ? 'flex-end' : 'flex-start' }}>
+    <div
+      className={className}
+      id={`chat-msg-${msg.localId || msg.id || ''}`}
+      style={{ alignSelf: isUser ? 'flex-end' : 'flex-start' }}>
       {isEditing ? (
         <>
           <div className="message-item__status">编辑中</div>
@@ -195,13 +202,31 @@ const MsgItem = ({
                     className="message-item__action message-item__action--stop"
                     onClick={() => stopSessionStream(sessionId)}>
                     <StopOutlined />
-                    <span>停止生成</span>
+                    <span>停止生成 · Esc</span>
                   </button>
                 </div>
               ) : null}
             </>
           ) : (
-            <div className="message-item__body">{msg.content}</div>
+            <>
+              {parsedFiles.length > 0 && (
+                <div className="message-item__files">
+                  {parsedFiles.map((file, index) => (
+                    <div key={`${file.name}-${index}`} className="message-file-card">
+                      <span className="message-file-card__icon">{extLabel(file.name)}</span>
+                      <span className="message-file-card__grow">
+                        <span className="message-file-card__name">{file.name}</span>
+                        <span className="message-file-card__meta">
+                          {formatSize(file.size)}
+                          {file.lines ? ` · ${file.lines} 行` : ''}
+                        </span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {displayText ? <div className="message-item__body">{displayText}</div> : null}
+            </>
           )}
           {canEdit ? (
             <div className="message-item__actions">
