@@ -1,6 +1,10 @@
 import { ConflictException } from '@nestjs/common';
-import { of, throwError } from 'rxjs';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { of, Subject, throwError } from 'rxjs';
 import { encryptSecret } from 'src/common/crypto/secret-box';
+import { SessionService } from 'src/modules/session/services/session.service';
+import { ChatDto } from '../dtos/chat.dto';
 import { quotaExhaustedMessage, QUOTA_EXHAUSTED_MESSAGE } from '../utils/quota-exhausted';
 import { ChatController } from '../controllers/chat.controller';
 import { ActiveStreamRegistry } from '../utils/active-stream-registry';
@@ -421,7 +425,7 @@ describe('chat model routing', () => {
     const prisma = {
       message: {
         create: jest.fn(async ({ data }: { data: { sessionId: string; role: 'USER'; content: string } }) => ({
-          id: 'msg-1',
+          id: 101,
           sessionId: data.sessionId,
           role: data.role,
           content: data.content
@@ -1173,6 +1177,64 @@ describe('chat rewrite', () => {
       })
     ).rejects.toThrow('当前会话正在生成回复');
   });
+
+  it('registers a placeholder while the async stream open is pending, rejects concurrent chatStream/updateModel, and releases on failure', async () => {
+    const { chat, http, prisma, activeStreams } = createRewriteChat();
+    const pending = new Subject<{ data: { on: () => void } }>();
+    http.post.mockReturnValue(pending.asObservable());
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+    const first = chat.chatStream('user-1', [{ role: 'user', content: '继续' }], 'session-1', 'qwen3.8-flash');
+    first.catch(() => undefined);
+    await flush();
+
+    expect(activeStreams.has('session-1')).toBe(true);
+    expect(activeStreams.get('session-1')?.userId).toBe('user-1');
+
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '并发普通' }], 'session-1', 'qwen3.8-flash')
+    ).rejects.toThrow('当前会话正在生成回复');
+
+    prisma.message.findFirst.mockResolvedValue(userRow);
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '并发改写' }], 'session-1', 'qwen3.8-flash', undefined, {
+        regenerateAssistantMessageId: 15
+      })
+    ).rejects.toThrow('当前会话正在生成回复');
+
+    const sessionUpdate = new SessionService(
+      {
+        session: { findUnique: jest.fn(async () => ({ id: 'session-1', userId: 'user-1' })) },
+        userProviderKey: { findMany: jest.fn().mockResolvedValue([]) }
+      } as never,
+      activeStreams
+    );
+    await expect(sessionUpdate.updateModel('session-1', 'user-1', 'qwen3.8-flash')).rejects.toThrow(
+      '当前会话正在生成回复'
+    );
+
+    pending.error(new Error('upstream failed'));
+    await expect(first).rejects.toThrow('upstream failed');
+    expect(activeStreams.has('session-1')).toBe(false);
+  });
+});
+
+describe('ChatDto modelId 长度校验', () => {
+  const validateDto = (modelId: string) =>
+    validate(
+      plainToInstance(ChatDto, {
+        messages: [{ role: 'user', content: '你好' }],
+        modelId
+      })
+    );
+
+  it('accepts a 64-character modelId and rejects a 65-character one', async () => {
+    expect(await validateDto('a'.repeat(64))).toHaveLength(0);
+    const errors = await validateDto('a'.repeat(65));
+    expect(errors).toHaveLength(1);
+    expect(errors[0].property).toBe('modelId');
+    expect(Object.values(errors[0].constraints ?? {})).toContain('模型 ID 不能超过 64 个字符');
+  });
 });
 
 describe('chat user provider keys', () => {
@@ -1196,10 +1258,11 @@ describe('chat user provider keys', () => {
       createSession: jest.fn(async () => ({ id: 'created-session' })),
       setSessionLlmModelIdIfNull: jest.fn(async () => undefined)
     };
+    let nextMessageId = 100;
     const prisma = {
       message: {
         create: jest.fn(async ({ data }: { data: { sessionId: string; role: string; content: string } }) => ({
-          id: 'msg-1',
+          id: (nextMessageId += 1),
           sessionId: data.sessionId || 'created-session',
           role: data.role,
           content: data.content
@@ -1210,8 +1273,9 @@ describe('chat user provider keys', () => {
         findUnique: jest.fn().mockResolvedValue(null)
       }
     };
-    const chat = new ChatService(sessionService as never, prisma as never, http as never);
-    return { chat, http, prisma };
+    const activeStreams = new ActiveStreamRegistry();
+    const chat = new ChatService(sessionService as never, prisma as never, http as never, activeStreams);
+    return { chat, http, prisma, activeStreams };
   };
 
   it('prefers a configured user key and falls back to the platform key after it is cleared', async () => {
@@ -1263,7 +1327,12 @@ describe('chat user provider keys', () => {
 
     await expect(
       chat.chatStream('user-1', [{ role: 'user', content: '你好' }], undefined, 'qwen3.8-flash')
-    ).rejects.toMatchObject({ sessionId: 'created-session', keySource: 'user' });
+    ).rejects.toMatchObject({
+      sessionId: 'created-session',
+      keySource: 'user',
+      userMessageId: 101,
+      assistantMessageId: 102
+    });
 
     const contents = prisma.message.create.mock.calls.map(
       (call: [{ data: { role: string; content: string } }]) => call[0].data
@@ -1276,5 +1345,26 @@ describe('chat user provider keys', () => {
     );
     expect(JSON.stringify(contents)).not.toContain('user-dashscope-key');
     expect(quotaExhaustedMessage('user')).toContain(QUOTA_EXHAUSTED_MESSAGE);
+  });
+
+  it('attaches the persisted user message id but no assistant id when opening a 429 stream fails', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'platform-dashscope-key';
+    const { chat, http, prisma } = createChat();
+    http.post.mockReturnValue(
+      throwError(() => ({
+        message: 'Request failed with status code 429',
+        response: { status: 429, data: { error: { message: 'Too Many Requests' } } }
+      }))
+    );
+
+    const error = await chat
+      .chatStream('user-1', [{ role: 'user', content: '你好' }], 'session-1', 'qwen3.8-flash')
+      .catch((err: unknown) => err);
+
+    expect(error).toMatchObject({ sessionId: 'created-session', userMessageId: 101 });
+    expect((error as { assistantMessageId?: number }).assistantMessageId).toBeUndefined();
+    const roles = prisma.message.create.mock.calls.map((call: [{ data: { role: string } }]) => call[0].data.role);
+    expect(roles).toEqual(['USER']);
   });
 });

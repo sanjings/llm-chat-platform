@@ -87,7 +87,7 @@
 }
 
 .preset-card-name {
-  padding-right: 52px;
+  padding-right: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 13px;
@@ -98,6 +98,13 @@
 
 .preset-card--builtin .preset-card-name {
   padding-right: 0;
+}
+
+@media screen and (min-width: 769px) {
+  .preset-card:not(.preset-card--builtin):hover .preset-card-name,
+  .preset-card:not(.preset-card--builtin):focus-within .preset-card-name {
+    padding-right: 52px;
+  }
 }
 
 .preset-card-desc {

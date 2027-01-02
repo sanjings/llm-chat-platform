@@ -9,6 +9,7 @@ export type RewriteMessage = {
   localId?: string;
   requestId?: string;
   reasoning?: string | null;
+  modelId?: string | null;
 };
 
 export const REGENERATE_EARLIER_CONFIRM_CONTENT = '重新生成该条回复将删除其后的所有对话内容，是否继续？';
@@ -40,6 +41,23 @@ export function attachSavedAssistantId<T extends RewriteMessage>(
 }
 
 /**
+ * 把失败前已落库的用户消息 ID 补到本轮本地用户气泡上。
+ * 只处理匹配 localId 且尚未落库的用户消息；无有效 ID 或无匹配消息时返回 null。
+ */
+export function attachSavedUserId<T extends RewriteMessage>(
+  messages: readonly T[],
+  localId: string | undefined,
+  userMessageId: number | null | undefined
+): T[] | null {
+  if (!isPersistedMessageId(userMessageId)) return null;
+  const index = messages.findIndex(
+    (item) => item.role === 'user' && item.localId === localId && !isPersistedMessageId(item.id)
+  );
+  if (index < 0) return null;
+  return messages.map((item, i) => (i === index ? { ...item, id: userMessageId } : item));
+}
+
+/**
  * 定位尚未落库的一键重试：找到失败助手消息及其之前的用户消息。
  * 只在标识存在时按 localId / 有效 id / requestId 匹配，避免两个本地消息 id 同为 undefined 时误命中，
  * 从而跳过当前轮、错发更早的历史问题或找不到用户消息。
@@ -48,7 +66,7 @@ export function attachSavedAssistantId<T extends RewriteMessage>(
 export function resolveLocalRetryTurn<T extends RewriteMessage>(
   messages: readonly T[],
   failed: RetryLocalTarget
-): { userContent: string; messages: T[] } | null {
+): { userContent: string; messages: T[]; userMessageId?: number } | null {
   let assistantIndex = -1;
   if (failed.localId) {
     assistantIndex = messages.findIndex((item) => item.role === 'assistant' && item.localId === failed.localId);
@@ -66,7 +84,8 @@ export function resolveLocalRetryTurn<T extends RewriteMessage>(
     if (item.role === 'user' && item.content?.trim()) {
       return {
         userContent: item.content.trim(),
-        messages: messages.filter((_, index) => index !== i && index !== assistantIndex)
+        messages: messages.filter((_, index) => index !== i && index !== assistantIndex),
+        ...(isPersistedMessageId(item.id) ? { userMessageId: item.id } : {})
       };
     }
   }
@@ -103,7 +122,7 @@ export function applyEditUserMessage<T extends RewriteMessage>(
   messages: T[],
   userMessageId: number,
   content: string,
-  assistant: { localId: string; requestId: string }
+  assistant: { localId: string; requestId: string; modelId?: string | null }
 ): T[] | null {
   const idx = messages.findIndex((msg) => msg.role === 'user' && msg.id === userMessageId);
   if (idx < 0) return null;
@@ -112,14 +131,20 @@ export function applyEditUserMessage<T extends RewriteMessage>(
   return [
     ...messages.slice(0, idx),
     { ...messages[idx], content: trimmed },
-    { role: 'assistant', content: '', localId: assistant.localId, requestId: assistant.requestId } as T
+    {
+      role: 'assistant',
+      content: '',
+      localId: assistant.localId,
+      requestId: assistant.requestId,
+      ...(assistant.modelId ? { modelId: assistant.modelId } : {})
+    } as T
   ];
 }
 
 export function applyRegenerateAssistant<T extends RewriteMessage>(
   messages: T[],
   assistantMessageId: number,
-  assistant: { localId: string; requestId: string }
+  assistant: { localId: string; requestId: string; modelId?: string | null }
 ): T[] | null {
   const idx = messages.findIndex((msg) => msg.role === 'assistant' && msg.id === assistantMessageId);
   if (idx < 0) return null;
@@ -129,7 +154,8 @@ export function applyRegenerateAssistant<T extends RewriteMessage>(
       role: 'assistant',
       content: '',
       localId: assistant.localId,
-      requestId: assistant.requestId
+      requestId: assistant.requestId,
+      ...(assistant.modelId ? { modelId: assistant.modelId } : {})
     } as T
   ];
 }
@@ -166,7 +192,8 @@ export function assignPersistedMessageIds<T extends RewriteMessage>(local: T[], 
       id: srv.id,
       sessionId: srv.sessionId ?? loc.sessionId,
       createTime: srv.createTime ?? loc.createTime,
-      reasoning: loc.reasoning ?? srv.reasoning
+      reasoning: loc.reasoning ?? srv.reasoning,
+      modelId: srv.modelId ?? loc.modelId
     };
     si -= 1;
   }

@@ -129,6 +129,7 @@ test('存量会话 llmModelId 为空时回退个人默认或可用默认，不�
 test('输入栏窄屏单行布局与思考胶囊可访问性', () => {
   const promptSource = readSource('views/chat/components/Window/Prompt/index.tsx');
   const promptStyle = readSource('views/chat/components/Window/Prompt/index.scss');
+  const modelSource = readSource('views/chat/components/Window/Model/index.tsx');
   const modelStyle = readSource('views/chat/components/Window/Model/index.scss');
   const itemSource = readSource('views/chat/components/Window/Message/Item.tsx');
 
@@ -141,6 +142,10 @@ test('输入栏窄屏单行布局与思考胶囊可访问性', () => {
   assert.match(promptStyle, /@media screen and \(max-width: 390px\)/);
   assert.match(promptStyle, /\.think-full\s*\{\s*display: none;/);
   assert.match(promptStyle, /\.think-short\s*\{\s*display: inline;/);
+  assert.match(promptStyle, /&\.unsupported,\s*&\[aria-disabled='true'\]:not\(\.locked\)/);
+  assert.match(promptStyle, /&\.locked\s*\{[^}]*color: var\(--vento-brand\)/s);
+  assert.match(promptSource, /<Tooltip title=\{thinkingControl\.tooltip\} trigger=\{\['hover', 'focus'\]\}>/);
+  assert.match(modelSource, /<Tooltip title=\{triggerTip\} trigger=\{\['hover', 'focus'\]\}>/);
   assert.match(modelStyle, /@media \(max-width: 390px\)/);
   assert.match(modelStyle, /max-width: 104px;/);
   assert.match(itemSource, /msg\.reasoning\?\.trim\(\) \? <ReasoningBlock/);

@@ -60,6 +60,14 @@ const parsePositiveInt = (raw: string | undefined): number | null => {
   return Number.isFinite(value) && Number.isSafeInteger(value) && value > 0 ? value : null;
 };
 
+const attachPersistedMessageIds = (error: unknown, ids: { userMessageId?: number; assistantMessageId?: number }) => {
+  if (!error || typeof error !== 'object') return error;
+  const target = error as { userMessageId?: number; assistantMessageId?: number };
+  if (ids.userMessageId != null) target.userMessageId = ids.userMessageId;
+  if (ids.assistantMessageId != null) target.assistantMessageId = ids.assistantMessageId;
+  return error;
+};
+
 /**
  * 生成长度按模型区分，默认值依据（约 2026-11 官方文档）：
  * - 通义 qwen[3-9]*（含部署覆盖里的 qwen3.8-27b / qwen3.8-max-0902 等）：
@@ -390,81 +398,116 @@ export class ChatService {
     if (effectiveSessionId && this.activeStreams.has(effectiveSessionId)) {
       throw new ConflictException('当前会话正在生成回复，请先停止或等待完成');
     }
-
-    const systemPromptProvided = systemPrompt !== undefined;
-    const requestedSystemPrompt = systemPromptProvided ? systemPrompt?.trim() || '' : undefined;
-    if (requestedSystemPrompt && requestedSystemPrompt.length > SESSION_SYSTEM_PROMPT_MAX_LENGTH) {
-      throw new BadRequestException(`系统提示词不能超过 ${SESSION_SYSTEM_PROMPT_MAX_LENGTH} 字`);
+    // 已有会话的异步开流窗口也登记占位，防止并发 chatStream / updateModel 在流正式建立前穿插。
+    const placeholderEntry = { userId, cancel: async () => undefined };
+    const placeholderSessionId = sessionFound ? effectiveSessionId : undefined;
+    if (placeholderSessionId) {
+      this.activeStreams.set(placeholderSessionId, placeholderEntry);
     }
-    const effectiveSystemPrompt =
-      requestedSystemPrompt !== undefined ? requestedSystemPrompt || null : boundSystemPrompt;
+    const releasePlaceholder = () => {
+      if (!placeholderSessionId) return;
+      if (this.activeStreams.get(placeholderSessionId) === placeholderEntry) {
+        this.activeStreams.delete(placeholderSessionId);
+      }
+    };
 
-    // 显式传入的模型优先于会话当前绑定模型；未传时沿用绑定模型。
-    const reqModel = modelId?.trim();
-    const effectiveModelInput = reqModel || boundModelId || undefined;
-    const { provider, model } = this.resolveLlmFromRequest(effectiveModelInput);
-    // 鉴权早于任何写库；新模型缺少可用密钥时直接 400，不篡改原会话绑定。
-    const { key, source } = await this.resolveApiKeyFor(provider, userId);
-
-    const messagesForContext = effectiveSystemPrompt
-      ? [{ role: 'system', content: effectiveSystemPrompt }, ...messages]
-      : messages;
-    const normalizedMessages = this.normalizeContext(messagesForContext, resolveContextBudget(model), responseFormat);
-    const userContent = normalizedMessages[normalizedMessages.length - 1].content;
-
-    let rewriteIntent;
     try {
-      rewriteIntent = parseChatRewrite({
-        sessionId: requestedSessionId,
-        editUserMessageId: rewriteFields?.editUserMessageId,
-        regenerateAssistantMessageId: rewriteFields?.regenerateAssistantMessageId
-      });
-    } catch (error) {
-      if (error instanceof ChatRewriteError) {
-        throw new BadRequestException(error.message);
+      const systemPromptProvided = systemPrompt !== undefined;
+      const requestedSystemPrompt = systemPromptProvided ? systemPrompt?.trim() || '' : undefined;
+      if (requestedSystemPrompt && requestedSystemPrompt.length > SESSION_SYSTEM_PROMPT_MAX_LENGTH) {
+        throw new BadRequestException(`系统提示词不能超过 ${SESSION_SYSTEM_PROMPT_MAX_LENGTH} 字`);
       }
-      throw error;
-    }
+      const effectiveSystemPrompt =
+        requestedSystemPrompt !== undefined ? requestedSystemPrompt || null : boundSystemPrompt;
 
-    if (rewriteIntent) {
-      if (!sessionFound || !effectiveSessionId) {
-        throw new BadRequestException('会话不存在');
+      // 显式传入的模型优先于会话当前绑定模型；未传时沿用绑定模型。
+      const reqModel = modelId?.trim();
+      const effectiveModelInput = reqModel || boundModelId || undefined;
+      const { provider, model } = this.resolveLlmFromRequest(effectiveModelInput);
+      // 鉴权早于任何写库；新模型缺少可用密钥时直接 400，不篡改原会话绑定。
+      const { key, source } = await this.resolveApiKeyFor(provider, userId);
+
+      const messagesForContext = effectiveSystemPrompt
+        ? [{ role: 'system', content: effectiveSystemPrompt }, ...messages]
+        : messages;
+      const normalizedMessages = this.normalizeContext(messagesForContext, resolveContextBudget(model), responseFormat);
+      const userContent = normalizedMessages[normalizedMessages.length - 1].content;
+
+      let rewriteIntent;
+      try {
+        rewriteIntent = parseChatRewrite({
+          sessionId: requestedSessionId,
+          editUserMessageId: rewriteFields?.editUserMessageId,
+          regenerateAssistantMessageId: rewriteFields?.regenerateAssistantMessageId
+        });
+      } catch (error) {
+        if (error instanceof ChatRewriteError) {
+          throw new BadRequestException(error.message);
+        }
+        throw error;
       }
-      const prepared = await this.prepareRewrite(rewriteIntent, userContent);
-      const rewrite: PreparedRewrite = { ...prepared, modelId: model };
+
+      if (rewriteIntent) {
+        if (!sessionFound || !effectiveSessionId) {
+          throw new BadRequestException('会话不存在');
+        }
+        const prepared = await this.prepareRewrite(rewriteIntent, userContent);
+        const rewrite: PreparedRewrite = { ...prepared, modelId: model };
+        try {
+          const stream = await this.openProviderStream(provider, model, normalizedMessages, key, enableThinking);
+          return { stream, sessionId: effectiveSessionId, provider, keySource: source, rewrite, modelId: model };
+        } catch (error) {
+          const enriched = withKeySource(await attachUpstreamHttpBody(error), source);
+          // 生成失败时不改已有历史，也不写入额度提示，避免刷新后看起来像改写已成功。
+          throw withSessionId(enriched, effectiveSessionId);
+        }
+      }
+
+      const msg = await this.sendMsg(userId, 'user', userContent, effectiveSessionId, {
+        // 新会话直接带上有效模型；已有会话等上游流打开成功后再更新绑定。
+        llmModelId: sessionFound ? undefined : model,
+        systemPrompt: effectiveSystemPrompt ?? undefined
+      });
+
+      // 已有会话且请求显式提供系统提示词时，同步更新（含清空）。
+      if (systemPromptProvided && effectiveSessionId) {
+        await this.sessionService.updateSystemPrompt?.(effectiveSessionId, userId, requestedSystemPrompt ?? null);
+      }
+      const realSessionId = msg.sessionId;
       try {
         const stream = await this.openProviderStream(provider, model, normalizedMessages, key, enableThinking);
-        return { stream, sessionId: effectiveSessionId, provider, keySource: source, rewrite, modelId: model };
+        if (sessionFound && effectiveSessionId) {
+          await this.sessionService.setSessionLlmModelId(effectiveSessionId, userId, model);
+        }
+        return {
+          stream,
+          sessionId: realSessionId,
+          provider,
+          keySource: source,
+          modelId: model,
+          userMessageId: typeof msg.id === 'number' ? msg.id : undefined
+        };
       } catch (error) {
         const enriched = withKeySource(await attachUpstreamHttpBody(error), source);
-        // 生成失败时不改已有历史，也不写入额度提示，避免刷新后看起来像改写已成功。
-        throw withSessionId(enriched, effectiveSessionId);
+        let savedAssistantMessageId: number | undefined;
+        if (isQuotaExhausted(enriched)) {
+          const saved = await this.saveAssistantMsg(
+            userId,
+            realSessionId,
+            quotaExhaustedMessage(source),
+            undefined,
+            model
+          );
+          if (saved && typeof saved.id === 'number') savedAssistantMessageId = saved.id;
+        }
+        throw attachPersistedMessageIds(withSessionId(enriched, realSessionId), {
+          userMessageId: typeof msg.id === 'number' ? msg.id : undefined,
+          assistantMessageId: savedAssistantMessageId
+        });
       }
-    }
-
-    const msg = await this.sendMsg(userId, 'user', userContent, effectiveSessionId, {
-      // 新会话直接带上有效模型；已有会话等上游流打开成功后再更新绑定。
-      llmModelId: sessionFound ? undefined : model,
-      systemPrompt: effectiveSystemPrompt ?? undefined
-    });
-
-    // 已有会话且请求显式提供系统提示词时，同步更新（含清空）。
-    if (systemPromptProvided && effectiveSessionId) {
-      await this.sessionService.updateSystemPrompt?.(effectiveSessionId, userId, requestedSystemPrompt ?? null);
-    }
-    const realSessionId = msg.sessionId;
-    try {
-      const stream = await this.openProviderStream(provider, model, normalizedMessages, key, enableThinking);
-      if (sessionFound && effectiveSessionId) {
-        await this.sessionService.setSessionLlmModelId(effectiveSessionId, userId, model);
-      }
-      return { stream, sessionId: realSessionId, provider, keySource: source, modelId: model };
     } catch (error) {
-      const enriched = withKeySource(await attachUpstreamHttpBody(error), source);
-      if (isQuotaExhausted(enriched)) {
-        await this.saveAssistantMsg(userId, realSessionId, quotaExhaustedMessage(source), undefined, model);
-      }
-      throw withSessionId(enriched, realSessionId);
+      releasePlaceholder();
+      throw error;
     }
   }
 

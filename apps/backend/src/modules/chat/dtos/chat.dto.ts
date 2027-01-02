@@ -50,6 +50,7 @@ export class ChatDto {
   @ApiPropertyOptional({ example: 'qwen3.7-plus' })
   @IsOptional()
   @IsString()
+  @MaxLength(64, { message: '模型 ID 不能超过 64 个字符' })
   modelId?: string;
 
   @ApiPropertyOptional({

@@ -5,6 +5,7 @@ import { safeParse } from '@/utils';
 import { ApiResponseCode, requestGet } from '@/services/request';
 import type { ResponseFormatType } from '@/constants/chat';
 import { isQuotaExhausted, QUOTA_EXHAUSTED_CODE } from '@/utils/quotaExhausted';
+import { isPersistedMessageId } from '@/utils/messageRewrite';
 import {
   asApiKeySource,
   isInvalidApiKey,
@@ -17,6 +18,7 @@ export class ChatRequestError extends Error {
   readonly sessionId?: string | null;
   readonly keySource?: 'user' | 'platform';
   readonly assistantMessageId?: number | null;
+  readonly userMessageId?: number | null;
 
   constructor(
     message: string,
@@ -25,6 +27,7 @@ export class ChatRequestError extends Error {
       sessionId?: string | null;
       keySource?: 'user' | 'platform';
       assistantMessageId?: number | null;
+      userMessageId?: number | null;
     }
   ) {
     super(message);
@@ -33,6 +36,7 @@ export class ChatRequestError extends Error {
     this.sessionId = options?.sessionId;
     this.keySource = options?.keySource;
     this.assistantMessageId = options?.assistantMessageId;
+    this.userMessageId = options?.userMessageId;
   }
 }
 
@@ -95,19 +99,25 @@ export async function requestChat(
   if (contentType.includes('application/json')) {
     const body = (await res.json().catch(() => null)) as {
       message?: string;
-      data?: { code?: string; sessionId?: string } | null;
+      data?: { code?: string; sessionId?: string; assistantMessageId?: number; userMessageId?: number } | null;
     } | null;
     const sessionId = body?.data?.sessionId || res.headers.get('session-id') || null;
     const keySource = asApiKeySource(res.headers.get('key-source'));
     const code = typeof body?.data?.code === 'string' ? body.data.code : undefined;
     const raw = body?.message || '请求失败';
     const message = resolveChatFailureMessage(raw, { code, keySource });
+    const assistantMessageId = isPersistedMessageId(body?.data?.assistantMessageId)
+      ? body!.data!.assistantMessageId
+      : undefined;
+    const userMessageId = isPersistedMessageId(body?.data?.userMessageId) ? body!.data!.userMessageId : undefined;
     throw new ChatRequestError(message, {
       code:
         code ||
         (isQuotaExhausted(raw) ? QUOTA_EXHAUSTED_CODE : isInvalidApiKey(raw) ? INVALID_API_KEY_CODE : undefined),
       sessionId,
-      keySource
+      keySource,
+      assistantMessageId,
+      userMessageId
     });
   }
   if (!res.ok) throw new ChatRequestError('请求失败');
@@ -124,6 +134,7 @@ export async function requestChat(
     if (aborted || error instanceof ChatRequestError) throw error;
     const code = error instanceof ChatStreamError ? error.code : undefined;
     const assistantMessageId = error instanceof ChatStreamError ? error.assistantMessageId : undefined;
+    const userMessageId = error instanceof ChatStreamError ? error.userMessageId : undefined;
     const raw = error instanceof Error && error.message ? error.message : '请求失败';
     const message = resolveChatFailureMessage(raw, { code, keySource });
     throw new ChatRequestError(message, {
@@ -132,7 +143,8 @@ export async function requestChat(
         (isQuotaExhausted(raw) ? QUOTA_EXHAUSTED_CODE : isInvalidApiKey(raw) ? INVALID_API_KEY_CODE : undefined),
       sessionId: nextSessionId,
       keySource,
-      assistantMessageId
+      assistantMessageId,
+      userMessageId
     });
   }
   return { sessionId: nextSessionId };

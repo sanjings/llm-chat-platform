@@ -103,7 +103,7 @@ test('首问失败重试成功后复用普通发送的建会话回调，自动�
   const itemSource = readPortal('views/chat/components/Window/Message/Item.tsx');
   const storeSource = readPortal('store/chat.ts');
 
-  assert.match(windowSource, /onSessionCreated=\{onSessionCreated\}/);
+  assert.match(windowSource, /onSessionCreated=\{handleSessionCreated\}/);
   assert.match(listSource, /onSessionCreated\?: \(sessionId: string\) => void/);
   assert.match(listSource, /onSessionCreated=\{onSessionCreated\}/);
   assert.match(itemSource, /onSessionCreated\?: \(sessionId: string\) => void/);

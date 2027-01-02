@@ -228,7 +228,7 @@
   }
 
   &.unsupported,
-  &[aria-disabled='true'] {
+  &[aria-disabled='true']:not(.locked) {
     color: var(--text-tertiary);
     background: transparent;
     border-color: var(--border-subtle);

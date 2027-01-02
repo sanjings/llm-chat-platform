@@ -9,10 +9,9 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { copyTextToClipboard } from '@/utils/codeBlock';
 import { selectResolvedTheme, useAppStore } from '@/store/app';
+import { resolveMermaidDisplay, type MermaidStatus, type MermaidView } from './mermaidState';
 
 const COPY_FEEDBACK_MS = 1600;
-
-type MermaidStatus = 'idle' | 'loading' | 'ready' | 'syntax-error' | 'load-failed';
 
 let renderSequence = 0;
 
@@ -28,12 +27,19 @@ const cleanupRenderArtifacts = (id: string) => {
 
 const MermaidBlock = ({ code, streaming = false }: { code: string; streaming?: boolean }) => {
   const resolvedTheme = useAppStore(selectResolvedTheme);
-  const [view, setView] = useState<'chart' | 'code'>(streaming ? 'code' : 'chart');
-  const [status, setStatus] = useState<MermaidStatus>(streaming ? 'idle' : 'loading');
-  const [svg, setSvg] = useState('');
+  const [view, setView] = useState<MermaidView>('chart');
   const [retryToken, setRetryToken] = useState(0);
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+  const renderKey = `${resolvedTheme}\n${retryToken}\n${code}`;
+  const [renderState, setRenderState] = useState<{ key: string; status: MermaidStatus; svg: string }>({
+    key: '',
+    status: 'loading',
+    svg: ''
+  });
+  const status: MermaidStatus = streaming ? 'idle' : renderState.key === renderKey ? renderState.status : 'loading';
+  const svg = !streaming && renderState.key === renderKey ? renderState.svg : '';
+  const effectiveStatus: MermaidStatus = streaming ? 'idle' : status;
 
   useEffect(() => {
     return () => {
@@ -44,15 +50,10 @@ const MermaidBlock = ({ code, streaming = false }: { code: string; streaming?: b
   }, []);
 
   useEffect(() => {
-    if (streaming) {
-      setStatus('idle');
-      setSvg('');
-      return;
-    }
+    if (streaming) return;
 
     let cancelled = false;
     const renderId = nextRenderId();
-    setStatus('loading');
 
     const renderDiagram = async () => {
       let mermaidModule: typeof import('mermaid');
@@ -61,8 +62,7 @@ const MermaidBlock = ({ code, streaming = false }: { code: string; streaming?: b
       } catch {
         if (cancelled) return;
         cleanupRenderArtifacts(renderId);
-        setSvg('');
-        setStatus('load-failed');
+        setRenderState({ key: renderKey, status: 'load-failed', svg: '' });
         return;
       }
       if (cancelled) return;
@@ -81,13 +81,11 @@ const MermaidBlock = ({ code, streaming = false }: { code: string; streaming?: b
           return;
         }
         cleanupRenderArtifacts(renderId);
-        setSvg(result.svg);
-        setStatus('ready');
+        setRenderState({ key: renderKey, status: 'ready', svg: result.svg });
       } catch {
         if (cancelled) return;
         cleanupRenderArtifacts(renderId);
-        setSvg('');
-        setStatus('syntax-error');
+        setRenderState({ key: renderKey, status: 'syntax-error', svg: '' });
       }
     };
 
@@ -97,13 +95,14 @@ const MermaidBlock = ({ code, streaming = false }: { code: string; streaming?: b
       cancelled = true;
       cleanupRenderArtifacts(renderId);
     };
-  }, [code, streaming, resolvedTheme, retryToken]);
+  }, [code, streaming, resolvedTheme, retryToken, renderKey]);
 
-  const errorState = status === 'syntax-error' || status === 'load-failed';
-  const activeView: 'chart' | 'code' = streaming || errorState ? 'code' : view;
-  const showChart = !streaming && status === 'ready' && activeView === 'chart' && Boolean(svg);
-  const showChartLoading = !streaming && !errorState && activeView === 'chart' && status !== 'ready';
-  const chartDisabled = streaming || errorState;
+  const { activeView, showChart, showChartLoading, chartDisabled } = resolveMermaidDisplay({
+    streaming,
+    status,
+    view,
+    svg
+  });
 
   const handleCopy = async () => {
     const ok = await copyTextToClipboard(code);
@@ -167,7 +166,7 @@ const MermaidBlock = ({ code, streaming = false }: { code: string; streaming?: b
           </button>
         </div>
       </div>
-      {status === 'syntax-error' ? (
+      {effectiveStatus === 'syntax-error' ? (
         <div className="pre-notice" role="status">
           <span className="pre-notice-left">
             <WarningOutlined />
@@ -175,7 +174,7 @@ const MermaidBlock = ({ code, streaming = false }: { code: string; streaming?: b
           </span>
         </div>
       ) : null}
-      {status === 'load-failed' ? (
+      {effectiveStatus === 'load-failed' ? (
         <div className="pre-notice" role="status">
           <span className="pre-notice-left">
             <WarningOutlined />

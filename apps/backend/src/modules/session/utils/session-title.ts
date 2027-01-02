@@ -2,7 +2,8 @@ export const SESSION_TITLE_MAX_LENGTH = 20;
 export const DEFAULT_SESSION_TITLE = '新对话';
 
 const FILE_BLOCK_PATTERN = /<<<FILE\b([^>]*)>>>([\s\S]*?)<<<END FILE>>>/g;
-const FILE_HEADER_PATTERN = /<<<FILE\b([^>]*)>>>/g;
+const FILE_HEADER_PATTERN = /<<<FILE\b([^>\n]*)(?:>>>)?/g;
+const FILE_OPEN_PATTERN = /<<<FILE\b/;
 const FILE_END_PATTERN = /<<<END FILE>>>/g;
 const FILE_NAME_PATTERN = /name=(?:"([^"]*)"|'([^']*)')/;
 
@@ -10,9 +11,10 @@ const sanitizeText = (value: string): string =>
   value
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
-    .replace(/[<>]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+const sanitizeFileName = (value: string): string => sanitizeText(value.replace(/[<>]/g, ' '));
 
 const truncateChars = (value: string, maxLength: number): string =>
   Array.from(value).slice(0, Math.max(0, maxLength)).join('').trim();
@@ -29,8 +31,8 @@ export const stripFileBlocks = (raw: string): { text: string; fileNames: string[
     fileNames.push(parseFileName(String(attrs)));
     return '';
   });
-  // 残缺孤立头：其后内容按未闭合文件正文处理，一并剥离，避免泄漏到标题。
-  const orphanMatch = /<<<FILE\b([^>]*)>>>/.exec(text);
+  // 残缺孤立头或截断文件头：其后内容按未闭合文件正文处理，一并剥离，避免泄漏到标题。
+  const orphanMatch = FILE_OPEN_PATTERN.exec(text);
   if (orphanMatch && orphanMatch.index !== undefined) {
     const tail = text.slice(orphanMatch.index);
     for (const match of tail.matchAll(FILE_HEADER_PATTERN)) {
@@ -70,7 +72,7 @@ export const deriveSessionTitle = (firstMsg?: string | null, maxLength = SESSION
   }
 
   const rawFirstName = fileNames.find((name) => name.trim()) || '文件';
-  const firstName = sanitizeText(rawFirstName) || '文件';
+  const firstName = sanitizeFileName(rawFirstName) || '文件';
 
   if (fileNames.length === 1) {
     return truncateChars(`分析 ${firstName}`, maxLength) || DEFAULT_SESSION_TITLE;

@@ -22,6 +22,12 @@ type FinishReason = 'end' | 'error' | 'disconnect' | 'cancel';
 type StreamFailure = { code: ChatStreamErrorCode; message: string };
 type SaveAssistantResult = { saved: boolean; assistantMessageId: number | null };
 
+const persistedMessageIdOf = (error: unknown, key: 'userMessageId' | 'assistantMessageId'): number | undefined => {
+  if (!error || typeof error !== 'object') return undefined;
+  const value = (error as { userMessageId?: unknown; assistantMessageId?: unknown })[key];
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined;
+};
+
 @Controller('chat')
 @ApiTags('chat')
 @ApiProduces('text/event-stream')
@@ -83,17 +89,21 @@ export class ChatController {
       if (rejectedSource === 'user' || rejectedSource === 'platform') {
         res.setHeader('key-source', rejectedSource);
       }
+      const userMessageId = persistedMessageIdOf(error, 'userMessageId');
+      const assistantMessageId = persistedMessageIdOf(error, 'assistantMessageId');
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.json(
         new StandardResponse(500, failure.message, {
           code: failure.code,
-          ...(sessionId ? { sessionId } : {})
+          ...(sessionId ? { sessionId } : {}),
+          ...(userMessageId ? { userMessageId } : {}),
+          ...(assistantMessageId ? { assistantMessageId } : {})
         })
       );
       return;
     }
 
-    const { stream, sessionId, provider, rewrite, keySource, modelId } = chatResult;
+    const { stream, sessionId, provider, rewrite, keySource, modelId, userMessageId } = chatResult;
     const sseState: AssistantSseState = { lineBuf: '', content: '', reasoning: '', reasoningCursor: '' };
 
     /** end / error / 客户端断开只会落库一次，避免重复助手消息。 */
@@ -111,10 +121,11 @@ export class ChatController {
     const writeErrorEvent = (
       code: Parameters<typeof formatChatStreamError>[0],
       message: string,
-      assistantMessageId?: number | null
+      assistantMessageId?: number | null,
+      userId?: number
     ) => {
       if (!res.headersSent || res.writableEnded || clientDisconnected) return;
-      res.write(formatChatStreamError(code, message, assistantMessageId));
+      res.write(formatChatStreamError(code, message, assistantMessageId, userId));
     };
 
     /**
@@ -175,9 +186,9 @@ export class ChatController {
       const saveResult = await saveAssistantIfAny(reason === 'end' || reason === 'cancel');
       if (reason === 'error') {
         const failure = failureOverride ?? classifyStreamError(error, { keySource });
-        writeErrorEvent(failure.code, failure.message, saveResult.assistantMessageId);
+        writeErrorEvent(failure.code, failure.message, saveResult.assistantMessageId, userMessageId);
       }
-      if (!saveResult.saved) writeErrorEvent('save_failed', saveFailureMessage);
+      if (!saveResult.saved) writeErrorEvent('save_failed', saveFailureMessage, null, userMessageId);
       if (!res.writableEnded) res.end();
     };
 

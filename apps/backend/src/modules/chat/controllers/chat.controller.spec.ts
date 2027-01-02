@@ -603,6 +603,57 @@ describe('chat stream rewrite persistence', () => {
 });
 
 describe('chat stream concurrency and thinking pass-through', () => {
+  it('returns persisted user and assistant message ids in the JSON pre-stream failure response', async () => {
+    const { controller, chatService, response } = setup();
+    chatService.chatStream.mockRejectedValueOnce(
+      Object.assign(new Error('Free quota exhausted'), {
+        keySource: 'user',
+        sessionId: 'session-1',
+        userMessageId: 12,
+        assistantMessageId: 15
+      })
+    );
+
+    await controller.chatStream(
+      { sessionId: 'session-1', messages: [{ role: 'user', content: '你好' }] } as never,
+      { sub: 'user-1' } as never,
+      response as never
+    );
+
+    expect(chatService.chatStream).toHaveBeenCalledTimes(1);
+    expect(response.jsonBody).toEqual(
+      expect.objectContaining({
+        code: 500,
+        data: expect.objectContaining({
+          code: QUOTA_EXHAUSTED_CODE,
+          sessionId: 'session-1',
+          userMessageId: 12,
+          assistantMessageId: 15
+        })
+      })
+    );
+  });
+
+  it('includes the persisted user message id in stream error events', async () => {
+    const { controller, chatService, response, stream } = setup();
+    chatService.chatStream.mockResolvedValueOnce({
+      stream,
+      sessionId: 'session-1',
+      provider: 'openai_compatible',
+      modelId: ACTIVE_MODEL_ID,
+      userMessageId: 12
+    });
+
+    await start(controller, response);
+    stream.emit('data', modelChunk('写到一半'));
+    stream.emit('error', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
+    await tick();
+
+    expect(parseErrorEvents(response.text)[0]).toEqual(
+      expect.objectContaining({ code: 'connection_closed', userMessageId: 12 })
+    );
+  });
+
   it('rejects a concurrent new stream for a session that already has an active stream', async () => {
     const { controller, chatService, activeStreams } = setup();
     activeStreams.set('session-1', { userId: 'user-1', cancel: jest.fn(async () => undefined) });

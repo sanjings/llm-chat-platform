@@ -11,6 +11,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { preprocessMath } from '../src/utils/mathPreprocess.ts';
 import { katexSanitizeSchema } from '../src/components/Markdown/katexSanitizeSchema.ts';
+import { resolveMermaidDisplay } from '../src/components/Markdown/mermaidState.ts';
 
 const readSource = (relativePath: string) =>
   readFileSync(new URL(`../../src/${relativePath}`, import.meta.url), 'utf8');
@@ -28,8 +29,16 @@ const renderMarkdown = (markdown: string): string =>
 test('货币金额防误判：$100 and $200、$12.50 转义，真实公式保持不变', () => {
   assert.equal(preprocessMath('价格 $100 and $200，折扣 $12.50。'), '价格 \\$100 and \\$200，折扣 \\$12.50。');
   assert.equal(preprocessMath('预算 $1,234.56 与 ($5) 对比'), '预算 \\$1,234.56 与 (\\$5) 对比');
+  assert.equal(
+    preprocessMath('区间 $12.50 - $3.00，合计 $100 - $20 = $80'),
+    '区间 \\$12.50 - \\$3.00，合计 \\$100 - \\$20 = \\$80'
+  );
+  assert.equal(preprocessMath('价格 $100元，年薪 $50k，涨了 $20美元'), '价格 \\$100元，年薪 \\$50k，涨了 \\$20美元');
+  assert.equal(preprocessMath('$100–$200、$100~$200、$100—$200'), '\\$100–\\$200、\\$100~\\$200、\\$100—\\$200');
   assert.equal(preprocessMath('$x^2 + y^2$'), '$x^2 + y^2$');
+  assert.equal(preprocessMath('$2x + 3 = 5$'), '$2x + 3 = 5$');
   assert.equal(preprocessMath('$3.14 \\times 2$'), '$3.14 \\times 2$');
+  assert.equal(preprocessMath('$100 + y = 200$'), '$100 + y = 200$');
   assert.equal(preprocessMath('$$\n\\frac{1}{2}\n$$'), '$$\n\\frac{1}{2}\n$$');
   assert.equal(preprocessMath('$$\\frac{1}{2}$$'), '\n$$\n\\frac{1}{2}\n$$\n');
 });
@@ -60,6 +69,17 @@ test('渲染管线：H5/PC 公式渲染、货币原样展示与 XSS 负载清洗
   assert.match(currency, /\$100 and \$200/);
   assert.match(currency, /\$12\.50/);
   assert.doesNotMatch(currency, /class="katex"/);
+
+  const currencyRange = renderMarkdown('区间 $12.50 - $3.00，合计 $100 - $20 = $80，单价 $100元，年薪 $50k');
+  assert.doesNotMatch(currencyRange, /class="katex"/);
+  assert.doesNotMatch(currencyRange, /katex-error/);
+  assert.match(currencyRange, /\$12\.50 - \$3\.00/);
+  assert.match(currencyRange, /\$100元/);
+  assert.match(currencyRange, /\$50k/);
+
+  const mathFormula = renderMarkdown('$2x + 3 = 5$ 与 $3.14 \\times 2$ 与 $100 + y = 200$');
+  assert.match(mathFormula, /class="katex"/);
+  assert.doesNotMatch(mathFormula, /katex-error/);
 
   const latexDelimiters = renderMarkdown('块级 \\[E = mc^2\\] 与行内 \\(a + b\\)');
   assert.match(latexDelimiters, /class="katex-display"/);
@@ -144,10 +164,67 @@ test('Markdown 管线插件顺序、KaTeX CSS、Mermaid 真懒加载与 vite 分
   assert.match(mdScss, /\.katex-display/);
   assert.match(mdScss, /overflow-x: auto/);
   assert.match(preBlockScss, /\.mmd-canvas/);
-  assert.match(preBlockScss, /min-width: 560px/);
+  assert.doesNotMatch(preBlockScss, /min-width: 560px/);
+
+  // Mermaid 流式结束自动从源码切回图表，不依赖 effect 同步 setState
+  assert.match(mermaidSource, /useState<MermaidView>\('chart'\)/);
+  assert.match(mermaidSource, /const effectiveStatus: MermaidStatus = streaming \? 'idle' : status;/);
+  assert.doesNotMatch(mermaidSource, /setStatus\('idle'\)/);
+  assert.doesNotMatch(mermaidSource, /streaming\) \{\s*setSvg\(''\)/);
+  assert.match(mermaidSource, /resolveMermaidDisplay\(/);
 
   // vite 兜底返回 null，禁止 common-vendor 兜底打包 mermaid
   assert.match(viteConfig, /return null;/);
   assert.doesNotMatch(viteConfig, /common-vendor/);
   assert.doesNotMatch(viteConfig, /['"]mermaid['"]/);
+});
+
+test('Mermaid 流式结束（streaming: true -> false）后按默认图表视图自动渲染', () => {
+  const streaming = resolveMermaidDisplay({ streaming: true, status: 'ready', view: 'chart', svg: '<svg />' });
+  assert.equal(streaming.effectiveStatus, 'idle');
+  assert.equal(streaming.activeView, 'code');
+  assert.equal(streaming.showChart, false);
+  assert.equal(streaming.chartDisabled, true);
+
+  const loadingAfterStream = resolveMermaidDisplay({
+    streaming: false,
+    status: 'loading',
+    view: 'chart',
+    svg: ''
+  });
+  assert.equal(loadingAfterStream.effectiveStatus, 'loading');
+  assert.equal(loadingAfterStream.activeView, 'chart');
+  assert.equal(loadingAfterStream.showChart, false);
+  assert.equal(loadingAfterStream.showChartLoading, true);
+
+  const readyAfterStream = resolveMermaidDisplay({
+    streaming: false,
+    status: 'ready',
+    view: 'chart',
+    svg: '<svg />'
+  });
+  assert.equal(readyAfterStream.effectiveStatus, 'ready');
+  assert.equal(readyAfterStream.activeView, 'chart');
+  assert.equal(readyAfterStream.showChart, true);
+  assert.equal(readyAfterStream.showChartLoading, false);
+  assert.equal(readyAfterStream.chartDisabled, false);
+
+  const switchedToCode = resolveMermaidDisplay({
+    streaming: false,
+    status: 'ready',
+    view: 'code',
+    svg: '<svg />'
+  });
+  assert.equal(switchedToCode.activeView, 'code');
+  assert.equal(switchedToCode.showChart, false);
+
+  const syntaxError = resolveMermaidDisplay({
+    streaming: false,
+    status: 'syntax-error',
+    view: 'chart',
+    svg: ''
+  });
+  assert.equal(syntaxError.activeView, 'code');
+  assert.equal(syntaxError.errorState, true);
+  assert.equal(syntaxError.showChart, false);
 });

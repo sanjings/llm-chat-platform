@@ -128,8 +128,29 @@ test('个人预设卡片支持行内编辑、就近删除确认与 20 条上限�
   );
   assert.match(libraryStyle, /\.preset-confirm\s*\{[^}]*grid-column: 1 \/ -1/s);
   assert.match(libraryStyle, /\.preset-card--builtin \.preset-card-name\s*\{[^}]*padding-right: 0/s);
+  assert.match(libraryStyle, /\.preset-card-name\s*\{[^}]*padding-right: 0/s);
+  assert.match(
+    libraryStyle,
+    /@media screen and \(min-width: 769px\)\s*\{[\s\S]*?\.preset-card:not\(\.preset-card--builtin\):hover \.preset-card-name,\s*\.preset-card:not\(\.preset-card--builtin\):focus-within \.preset-card-name\s*\{[^}]*padding-right: 52px/s
+  );
   // 行内保存条与编辑条打开时聚焦名称输入
   assert.match(librarySource, /inputRef\.current\?\.focus\(\)/);
+});
+
+test('输入栏系统提示词标签匹配个人预设名，已有非内置提示词时自动加载一次个人预设', () => {
+  const promptSource = readSource('views/chat/components/Window/Prompt/index.tsx');
+
+  assert.match(promptSource, /SYSTEM_PROMPT_PRESETS\.find\(\(item\) => item\.text === savedPrompt\)\?\.name/);
+  assert.match(
+    promptSource,
+    /savedPrompt \? myPresets\.find\(\(item\) => item\.content\.trim\(\) === savedPrompt\)\?\.name : undefined/
+  );
+  assert.match(promptSource, /const spTagLabel = savedPrompt \? presetName : '系统提示词';/);
+  assert.match(
+    promptSource,
+    /useEffect\(\(\) => \{\s*if \(!savedPrompt \|\| builtinPresetName \|\| autoPresetsLoadedRef\.current\) return;\s*autoPresetsLoadedRef\.current = true;\s*void loadMyPresets\(\);/
+  );
+  assert.match(promptSource, /requestPromptPresetList\(\)/);
 });
 
 test('设置中心「通用」复用个人预设管理组件，提供新建编辑与删除确认', () => {

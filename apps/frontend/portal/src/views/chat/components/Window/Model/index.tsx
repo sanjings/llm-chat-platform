@@ -123,7 +123,7 @@ const Model: React.FC<ModelPickerProps> = ({
             onSelect(target.id);
           }
         }}>
-        <Tooltip title={triggerTip}>
+        <Tooltip title={triggerTip} trigger={['hover', 'focus']}>
           <button
             type="button"
             className={`model-trigger${warn ? ' model-trigger--warn' : ''}`}

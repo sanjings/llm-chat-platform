@@ -1,6 +1,8 @@
 const CURRENCY_AMOUNT = /^\d[\d,]*(?:\.\d+)?/;
 const MATH_OPERATOR = /^[+\-*/=<>^_|\\%]$/;
 const SENTENCE_PUNCTUATION = /^[,.;:!?，。；：！？、）)\]}"'”’。】》]$/;
+const CURRENCY_CHAIN_AFTER = /^\s*[-~–—=+]\s*\$\d/;
+const CURRENCY_UNIT_AFTER = /^(?:(?:美元|美金|元|刀|万|亿)|[kKMB])(?=$|[\s,.;:!?，。；：！？、）)\]}"'”’。】》/\\])/;
 
 type Segment = { text: string; code: boolean };
 
@@ -95,6 +97,7 @@ const convertLatexDelimiters = (text: string): string =>
 
 const isCurrencyAmount = (after: string): boolean => {
   if (!after) return true;
+  if (CURRENCY_CHAIN_AFTER.test(after) || CURRENCY_UNIT_AFTER.test(after)) return true;
   const first = after[0];
   if (MATH_OPERATOR.test(first) || first === '$') return false;
 

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type DragEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type DragEvent } from 'react';
 import { App as AntdApp, Button, Modal, Tooltip } from 'antd';
 import {
   ArrowUpOutlined,
@@ -100,6 +100,7 @@ export default function ChatInput({
   const stopSessionStream = useChatStore((state) => state.stopSessionStream);
 
   const composingRef = useRef(false);
+  const autoPresetsLoadedRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -215,8 +216,11 @@ export default function ChatInput({
   const disableAttach = files.length >= MAX_FILES;
 
   const savedPrompt = (systemPrompt ?? '').trim();
+  const builtinPresetName = SYSTEM_PROMPT_PRESETS.find((item) => item.text === savedPrompt)?.name;
   const presetName =
-    SYSTEM_PROMPT_PRESETS.find((item) => item.text === savedPrompt)?.name || (savedPrompt ? '自定义' : '');
+    builtinPresetName ||
+    (savedPrompt ? myPresets.find((item) => item.content.trim() === savedPrompt)?.name : undefined) ||
+    (savedPrompt ? '自定义' : '');
   const spTagLabel = savedPrompt ? presetName : '系统提示词';
   const thinkClass = thinkingControl
     ? [
@@ -251,7 +255,7 @@ export default function ChatInput({
     }
   };
 
-  const loadMyPresets = async () => {
+  const loadMyPresets = useCallback(async () => {
     setPresetsLoading(true);
     setPresetsLoadError('');
     try {
@@ -262,7 +266,13 @@ export default function ChatInput({
     } finally {
       setPresetsLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!savedPrompt || builtinPresetName || autoPresetsLoadedRef.current) return;
+    autoPresetsLoadedRef.current = true;
+    void loadMyPresets();
+  }, [savedPrompt, builtinPresetName, loadMyPresets]);
 
   const openSystemPrompt = () => {
     setSpDraft(systemPrompt ?? '');
@@ -427,7 +437,7 @@ export default function ChatInput({
         <div className="actions-left">
           {modelPicker}
           {thinkingControl ? (
-            <Tooltip title={thinkingControl.tooltip}>
+            <Tooltip title={thinkingControl.tooltip} trigger={['hover', 'focus']}>
               <button
                 type="button"
                 className={thinkClass}
@@ -490,7 +500,7 @@ export default function ChatInput({
               onClick={() => stopSessionStream(sessionId)}
             />
           ) : (
-            <Tooltip title={sendDisabled ? sendDisabledReason : ''}>
+            <Tooltip title={sendDisabled ? sendDisabledReason : ''} trigger={['hover', 'focus']}>
               <span className="send-btn-wrap" tabIndex={sendDisabled ? 0 : -1}>
                 <Button
                   type="primary"

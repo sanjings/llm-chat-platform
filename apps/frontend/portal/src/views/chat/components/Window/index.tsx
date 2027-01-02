@@ -298,8 +298,8 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
       <header className="chat-window-header">
         <h1 className="chat-window-title">{curSession?.title || '新对话'}</h1>
         <div className="chat-window-actions">
-          <Tooltip title={!canExport ? exportDisabledReason : '导出当前会话为 Markdown'}>
-            <span className="chat-window-export-wrap">
+          <Tooltip title={!canExport ? exportDisabledReason : '导出当前会话为 Markdown'} trigger={['hover', 'focus']}>
+            <span className="chat-window-export-wrap" tabIndex={!canExport || exporting ? 0 : -1}>
               <Button
                 size="small"
                 icon={<DownloadOutlined />}
@@ -333,7 +333,7 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
               onModelSwitched={handleModelSwitched}
               onGoSettings={handleGoSettings}
               systemPrompt={sessionId ? systemPrompt : draftSystemPrompt}
-              onSessionCreated={onSessionCreated}
+              onSessionCreated={handleSessionCreated}
               onSessionUpdated={onSessionUpdated}
             />
           )

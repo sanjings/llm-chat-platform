@@ -54,12 +54,22 @@ describe('session-title 首条消息标题清洗', () => {
     expect(deriveSessionTitle('')).toBe(DEFAULT_SESSION_TITLE);
   });
 
-  it('清洗控制字符与尖括号，避免破坏会话标题渲染', () => {
+  it('正文保留尖括号，文件名清洗尖括号，控制字符仍清理', () => {
     const title = deriveSessionTitle('\u0007\u001b<b>排查</b>接口\u0000超时');
-    expect(title).not.toMatch(/[<>]/);
     // eslint-disable-next-line no-control-regex
     expect(title).not.toMatch(/[\u0000-\u001f]/);
-    expect(title).toBe('b 排查 /b 接口 超时');
+    expect(title).toBe('<b>排查</b>接口 超时');
+
+    expect(deriveSessionTitle('如何实现 Promise<void>')).toBe('如何实现 Promise<void>');
+
+    const withAngleFileName = '<<<FILE name="a<b.ts" size="1" lines="1">>>\nx\n<<<END FILE>>>';
+    expect(deriveSessionTitle(withAngleFileName)).toBe('分析 a b.ts');
+    expect(deriveSessionTitle(withAngleFileName)).not.toMatch(/[<>]/);
+  });
+
+  it('兼容无闭合 >>> 的截断文件头', () => {
+    expect(deriveSessionTitle('<<<FILE name="broken.txt"')).toBe('分析 broken.txt');
+    expect(deriveSessionTitle('<<<FILE name="broken.txt"\n取消发送前的正文')).toBe('分析 broken.txt');
   });
 
   it('stripFileBlocks 同时返回正文与全部文件名（含孤立头）', () => {
