@@ -1,6 +1,8 @@
 import { EventEmitter } from 'node:events';
+import { ConflictException } from '@nestjs/common';
 import { ChatController } from './chat.controller';
 import { StandardResponse } from 'src/common/response/standard.response';
+import { ActiveStreamRegistry } from '../utils/active-stream-registry';
 import { QUOTA_EXHAUSTED_CODE, QUOTA_EXHAUSTED_MESSAGE } from '../utils/quota-exhausted';
 
 class FakeResponse extends EventEmitter {
@@ -42,6 +44,8 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 const modelChunk = (content: string) =>
   Buffer.from(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
 
+const ACTIVE_MODEL_ID = 'qwen3.7-plus';
+
 const emptyDeltaChunk = () => Buffer.from(`data: ${JSON.stringify({ choices: [{ delta: {} }] })}\n\n`);
 
 const reasoningChunk = (text: string) =>
@@ -79,15 +83,17 @@ const setup = (
       stream,
       sessionId: 'session-1',
       provider: 'openai_compatible',
+      modelId: ACTIVE_MODEL_ID,
       ...(options?.rewrite ? { rewrite: options.rewrite } : {})
     }),
     saveAssistantMsg: save,
     commitRewrite
   };
-  const controller = new ChatController(chatService as never);
+  const activeStreams = new ActiveStreamRegistry();
+  const controller = new ChatController(chatService as never, activeStreams);
   const response = new FakeResponse();
 
-  return { controller, chatService, response, saveAssistantMsg: save, commitRewrite, stream };
+  return { controller, chatService, response, saveAssistantMsg: save, commitRewrite, stream, activeStreams };
 };
 
 const start = async (controller: ChatController, response: FakeResponse) => {
@@ -108,7 +114,7 @@ describe('chat stream failure and interruption', () => {
     await tick();
 
     expect(saveAssistantMsg).toHaveBeenCalledTimes(1);
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '已经生成的部分', '');
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '已经生成的部分', '', ACTIVE_MODEL_ID);
     expect(response.text).toContain('event: error');
     expect(parseErrorEvents(response.text)).toEqual([
       expect.objectContaining({ type: 'chat-error', code: 'timeout', message: expect.stringContaining('超时') })
@@ -124,7 +130,7 @@ describe('chat stream failure and interruption', () => {
     stream.emit('error', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
     await tick();
 
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '写到一半', '');
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '写到一半', '', ACTIVE_MODEL_ID);
     expect(parseErrorEvents(response.text)).toEqual([
       expect.objectContaining({ code: 'connection_closed', message: expect.stringContaining('连接中断') })
     ]);
@@ -141,7 +147,7 @@ describe('chat stream failure and interruption', () => {
     await tick();
 
     expect(saveAssistantMsg).toHaveBeenCalledTimes(1);
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '上游中断前的正文', '');
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '上游中断前的正文', '', ACTIVE_MODEL_ID);
     expect(parseErrorEvents(response.text)).toEqual([
       expect.objectContaining({ code: 'connection_closed', message: expect.stringContaining('连接中断') })
     ]);
@@ -169,7 +175,7 @@ describe('chat stream failure and interruption', () => {
     await tick();
 
     expect(saveAssistantMsg).toHaveBeenCalledTimes(1);
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '停止前的正文', '');
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '停止前的正文', '', ACTIVE_MODEL_ID);
     expect(stream.destroy).toHaveBeenCalledTimes(1);
 
     stream.emit('end');
@@ -232,7 +238,7 @@ describe('chat stream failure and interruption', () => {
 
     expect(stream.destroy).toHaveBeenCalledTimes(1);
     expect(saveAssistantMsg).toHaveBeenCalledTimes(1);
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '停止前的正文', '');
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '停止前的正文', '', ACTIVE_MODEL_ID);
     expect(parseErrorEvents(response.text)).toEqual([
       expect.objectContaining({ code: 'save_failed', message: expect.stringContaining('未能保存') })
     ]);
@@ -305,7 +311,7 @@ describe('chat stream failure and interruption', () => {
     await tick();
 
     expect(saveAssistantMsg).toHaveBeenCalledTimes(1);
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '先把思路想清楚');
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '先把思路想清楚', ACTIVE_MODEL_ID);
     expect(response.text).not.toContain('event: error');
     expect(response.writableEnded).toBe(true);
   });
@@ -319,7 +325,7 @@ describe('chat stream failure and interruption', () => {
     stream.emit('error', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
     await tick();
 
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '只输出了推理内容');
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '只输出了推理内容', ACTIVE_MODEL_ID);
     expect(parseErrorEvents(response.text)).toEqual([
       expect.objectContaining({ code: 'connection_closed', assistantMessageId: 8 })
     ]);
@@ -365,7 +371,7 @@ describe('chat stream failure and interruption', () => {
     await tick();
 
     expect(saveAssistantMsg).toHaveBeenCalledTimes(1);
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '只收到了思考');
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '只收到了思考', ACTIVE_MODEL_ID);
     expect(stream.destroy).toHaveBeenCalledTimes(1);
   });
 
@@ -378,7 +384,7 @@ describe('chat stream failure and interruption', () => {
     await tick();
 
     expect(saveAssistantMsg).toHaveBeenCalledTimes(1);
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '取消前的思考');
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '取消前的思考', ACTIVE_MODEL_ID);
     expect(response.writableEnded).toBe(true);
   });
 
@@ -412,7 +418,8 @@ describe('chat stream failure and interruption', () => {
       'user-1',
       'session-1',
       `已经生成的正文\n\n${QUOTA_EXHAUSTED_MESSAGE}`,
-      ''
+      '',
+      ACTIVE_MODEL_ID
     );
     expect(parseErrorEvents(response.text)).toEqual([
       expect.objectContaining({ code: QUOTA_EXHAUSTED_CODE, message: QUOTA_EXHAUSTED_MESSAGE })
@@ -429,7 +436,13 @@ describe('chat stream failure and interruption', () => {
     await tick();
 
     expect(saveAssistantMsg).toHaveBeenCalledTimes(1);
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', QUOTA_EXHAUSTED_MESSAGE, '额度用完前的思考');
+    expect(saveAssistantMsg).toHaveBeenCalledWith(
+      'user-1',
+      'session-1',
+      QUOTA_EXHAUSTED_MESSAGE,
+      '额度用完前的思考',
+      ACTIVE_MODEL_ID
+    );
     expect(parseErrorEvents(response.text)).toEqual([
       expect.objectContaining({ code: QUOTA_EXHAUSTED_CODE, message: QUOTA_EXHAUSTED_MESSAGE })
     ]);
@@ -586,5 +599,64 @@ describe('chat stream rewrite persistence', () => {
 
     expect(commitRewrite).not.toHaveBeenCalled();
     expect(saveAssistantMsg).not.toHaveBeenCalled();
+  });
+});
+
+describe('chat stream concurrency and thinking pass-through', () => {
+  it('rejects a concurrent new stream for a session that already has an active stream', async () => {
+    const { controller, chatService, activeStreams } = setup();
+    activeStreams.set('session-1', { userId: 'user-1', cancel: jest.fn(async () => undefined) });
+
+    await expect(
+      controller.chatStream(
+        { sessionId: 'session-1', messages: [{ role: 'user', content: '并发再问' }] } as never,
+        { sub: 'user-1' } as never,
+        new FakeResponse() as never
+      )
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(chatService.chatStream).not.toHaveBeenCalled();
+  });
+
+  it("does not block another user who passes someone else's active session id", async () => {
+    const { controller, chatService, activeStreams, stream } = setup();
+    activeStreams.set('session-1', { userId: 'user-2', cancel: jest.fn(async () => undefined) });
+    const response = new FakeResponse();
+
+    await controller.chatStream(
+      { sessionId: 'session-1', messages: [{ role: 'user', content: '你好' }] } as never,
+      { sub: 'user-1' } as never,
+      response as never
+    );
+
+    expect(chatService.chatStream).toHaveBeenCalledTimes(1);
+    stream.emit('end');
+    await tick();
+    expect(response.writableEnded).toBe(true);
+  });
+
+  it('passes enableThinking through to chatStream', async () => {
+    const { controller, chatService } = setup();
+
+    await controller.chatStream(
+      {
+        sessionId: 'session-1',
+        modelId: 'qwen3.8-flash',
+        enableThinking: false,
+        messages: [{ role: 'user', content: '你好' }]
+      } as never,
+      { sub: 'user-1' } as never,
+      new FakeResponse() as never
+    );
+
+    expect(chatService.chatStream).toHaveBeenCalledWith(
+      'user-1',
+      [{ role: 'user', content: '你好' }],
+      'session-1',
+      'qwen3.8-flash',
+      undefined,
+      { sessionId: 'session-1', editUserMessageId: undefined, regenerateAssistantMessageId: undefined },
+      undefined,
+      false
+    );
   });
 });

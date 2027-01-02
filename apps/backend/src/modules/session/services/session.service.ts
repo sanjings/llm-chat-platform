@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/infrastructure/database/prisma.service';
 import { roleToLowerCase } from 'src/utils/role.utils';
 import { resolveOffsetPagination } from 'src/common/pagination/offset-pagination.util';
@@ -8,6 +8,8 @@ import {
   resolveMessagePageSize
 } from 'src/common/pagination/message-cursor.util';
 import { sessionSearchWhere } from '../utils/session-search';
+import { ActiveStreamRegistry } from 'src/modules/chat/utils/active-stream-registry';
+import { missingKeyReason, platformApiKeyFor, resolveSelectableCatalog } from 'src/modules/chat/utils/model-catalog';
 
 export const SESSION_SYSTEM_PROMPT_MAX_LENGTH = 2000;
 
@@ -24,7 +26,10 @@ const SESSION_ITEM_SELECT = {
 
 @Injectable()
 export class SessionService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private readonly activeStreams: ActiveStreamRegistry
+  ) {}
 
   async getList(userId: string, pageNo?: number, pageSize?: number, keyword?: string) {
     const { skip, take, pageNo: p, pageSize: s } = resolveOffsetPagination(pageNo, pageSize);
@@ -156,6 +161,48 @@ export class SessionService {
     await this.prisma.session.updateMany({
       where: { id: sessionId, userId, llmModelId: null },
       data: { llmModelId: v }
+    });
+  }
+
+  /** 上游流打开成功后回写当前会话使用的模型。 */
+  async setSessionLlmModelId(sessionId: string, userId: string, llmModelId: string) {
+    await this.assertSessionOwner(sessionId, userId);
+    const v = llmModelId.trim();
+    if (!v) return;
+    return this.prisma.session.update({
+      where: { id: sessionId },
+      data: { llmModelId: v },
+      select: SESSION_ITEM_SELECT
+    });
+  }
+
+  /**
+   * 显式切换会话当前绑定模型，仅对后续新消息、编辑重发或重新生成生效，不改历史消息。
+   * 流式进行中拒绝切换；目标模型须在当前部署目录中且当前用户可用（平台密钥或用户密钥）。
+   */
+  async updateModel(id: string, userId: string, modelId: string) {
+    await this.assertSessionOwner(id, userId);
+    if (this.activeStreams.has(id)) {
+      throw new ConflictException('当前会话正在生成回复，暂不可切换模型');
+    }
+    const trimmed = modelId?.trim();
+    if (!trimmed) throw new BadRequestException('模型不能为空');
+
+    const matched = resolveSelectableCatalog().find((item) => item.id.toLowerCase() === trimmed.toLowerCase());
+    if (!matched) throw new BadRequestException('模型不可用');
+
+    const keys = await this.prisma.userProviderKey.findMany({
+      where: { userId },
+      select: { provider: true }
+    });
+    const available =
+      Boolean(platformApiKeyFor(matched.provider)) || keys.some((row) => row.provider === matched.provider);
+    if (!available) throw new BadRequestException(missingKeyReason(matched.provider));
+
+    return this.prisma.session.update({
+      where: { id },
+      data: { llmModelId: matched.id },
+      select: SESSION_ITEM_SELECT
     });
   }
 

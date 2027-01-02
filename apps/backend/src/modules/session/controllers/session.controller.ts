@@ -16,6 +16,7 @@ import {
   PinSessionDto,
   SessionDto,
   SessionListQueryDto,
+  UpdateSessionModelDto,
   UpdateSessionSystemPromptDto
 } from '../dtos/session.dto';
 import {
@@ -94,6 +95,18 @@ export class SessionController {
   @ApiOkResponse({ description: '更新成功', type: SessionItemDto })
   async moveSessionToGroup(@Body() body: MoveSessionToGroupDto, @CurrentUser() user: JwtPayload) {
     return this.sessionService.moveSessionToGroup(body.sessionId, user.sub, body.groupId ?? null);
+  }
+
+  @Put(':id/model')
+  @ApiOperation({ summary: '切换会话绑定的模型（仅对后续新消息、编辑重发、重新生成生效；流式进行中不可切换）' })
+  @ApiBody({ type: UpdateSessionModelDto })
+  @ApiOkResponse({ description: '更新成功', type: SessionItemDto })
+  async updateSessionModel(
+    @Param('id') id: string,
+    @Body() body: UpdateSessionModelDto,
+    @CurrentUser() user: JwtPayload
+  ) {
+    return this.sessionService.updateModel(id, user.sub, body.modelId);
   }
 
   @Put(':id/group')

@@ -8,7 +8,11 @@ export class SessionItemDto {
   @ApiProperty()
   title: string;
 
-  @ApiPropertyOptional({ type: String, nullable: true, description: '会话绑定的模型标识，首条对话后写入' })
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: '会话当前绑定的模型标识；非流式期间可显式切换，后续新消息生效'
+  })
   llmModelId?: string | null;
 
   @ApiPropertyOptional({
@@ -67,6 +71,13 @@ export class SessionMessageDto {
     description: '推理模型的思考过程。普通回复为空，不替代 content 正文'
   })
   reasoning?: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: '实际生成该条助手消息的模型标识；用户消息与存量历史为 NULL'
+  })
+  modelId?: string | null;
 
   @ApiProperty({ type: String, format: 'date-time' })
   createTime: Date;

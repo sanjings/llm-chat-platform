@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Res, Logger, HttpException } from '@nestjs/common';
+import { Controller, Get, Post, Body, Res, Logger, HttpException, ConflictException } from '@nestjs/common';
 import { ChatService } from '../services/chat.services';
 import { accumulateAssistantFromSseChunk, type AssistantSseState } from '../utils/assistant-sse';
 import {
@@ -15,17 +15,12 @@ import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import type { JwtPayload } from 'src/modules/auth/interfaces/jwt-payload.interface';
 import { ApiBody, ApiOkResponse, ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger';
 import { StandardResponse } from 'src/common/response/standard.response';
+import { ActiveStreamRegistry } from '../utils/active-stream-registry';
 
 type FinishReason = 'end' | 'error' | 'disconnect' | 'cancel';
 
 type StreamFailure = { code: ChatStreamErrorCode; message: string };
 type SaveAssistantResult = { saved: boolean; assistantMessageId: number | null };
-
-/** 进行中流的登记：协作停止时按 sessionId 找到，并校验属于当前用户。 */
-type ActiveStreamEntry = {
-  userId: string;
-  cancel: () => Promise<void>;
-};
 
 @Controller('chat')
 @ApiTags('chat')
@@ -34,10 +29,10 @@ type ActiveStreamEntry = {
 export class ChatController {
   private readonly logger = new Logger(ChatController.name);
 
-  /** key 为 sessionId，finish 时删除；同一会话同时只有一条流，重复登记以最后一条为准。 */
-  private readonly activeStreams = new Map<string, ActiveStreamEntry>();
-
-  constructor(private readonly chatService: ChatService) {}
+  constructor(
+    private readonly chatService: ChatService,
+    private readonly activeStreams: ActiveStreamRegistry
+  ) {}
 
   @Get('models')
   @ApiOperation({ summary: '当前部署的可选模型、默认模型，以及平台或当前用户是否已配置对应服务商密钥' })
@@ -55,6 +50,12 @@ export class ChatController {
   @ApiBody({ type: ChatDto })
   @ApiProduces('text/event-stream')
   async chatStream(@Body() body: ChatDto, @CurrentUser() user: JwtPayload, @Res() res: Response) {
+    const requestedSessionId = body.sessionId?.trim();
+    const active = requestedSessionId ? this.activeStreams.get(requestedSessionId) : undefined;
+    if (active && active.userId === user.sub) {
+      throw new ConflictException('当前会话正在生成回复，请先停止或等待完成');
+    }
+
     let chatResult: Awaited<ReturnType<ChatService['chatStream']>>;
     try {
       chatResult = await this.chatService.chatStream(
@@ -68,7 +69,8 @@ export class ChatController {
           editUserMessageId: body.editUserMessageId,
           regenerateAssistantMessageId: body.regenerateAssistantMessageId
         },
-        body.systemPrompt
+        body.systemPrompt,
+        body.enableThinking
       );
     } catch (error) {
       // 参数/权限类异常保持 Nest 原有响应；上游超时、连不上、额度用尽等在这里给出明确 JSON 错误。
@@ -91,7 +93,7 @@ export class ChatController {
       return;
     }
 
-    const { stream, sessionId, provider, rewrite, keySource } = chatResult;
+    const { stream, sessionId, provider, rewrite, keySource, modelId } = chatResult;
     const sseState: AssistantSseState = { lineBuf: '', content: '', reasoning: '', reasoningCursor: '' };
 
     /** end / error / 客户端断开只会落库一次，避免重复助手消息。 */
@@ -138,7 +140,8 @@ export class ChatController {
           user.sub,
           sessionId,
           sseState.content,
-          sseState.reasoning
+          sseState.reasoning,
+          modelId
         );
         return { saved: true, assistantMessageId: savedMessage?.id ?? null };
       } catch (error) {
