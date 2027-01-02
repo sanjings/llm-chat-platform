@@ -146,12 +146,17 @@ test('403/429 失败生成的本地用户气泡补回落库 ID，一键重试/�
   );
 
   // 前端：重试时把已落库用户消息转成 editUserMessageId 覆盖，无本地 id 时不重复建用户消息
+  const rewriteUtilSource = readPortal('utils/messageRewrite.ts');
   assert.match(storeSource, /resolveLocalRetryTurn\(currentMessages, options\.retryFailedLocal\)/);
-  assert.match(storeSource, /const editUserMessageId = explicitEditUserMessageId \?\? retryTurn\?\.userMessageId;/);
-  assert.match(storeSource, /const retryEdit = !explicitRewrite && retryTurn\?\.userMessageId != null;/);
+  assert.match(storeSource, /const \{ retryEdit, editUserMessageId \} = resolveRetryEditUserMessageId\(/);
+  assert.match(rewriteUtilSource, /Boolean\(params\.sessionId\) && !params\.explicitRewrite/);
+  assert.match(
+    rewriteUtilSource,
+    /params\.explicitEditUserMessageId \?\? \(retryEdit \? params\.retryTurn\?\.userMessageId : undefined\)/
+  );
   assert.match(storeSource, /editUserMessageId: isRewrite \? editUserMessageId : undefined/);
   assert.match(storeSource, /const snapshot =[\s\S]{0,120}isRewrite \? currentMessages/);
-  assert.match(storeSource, /requestId: priorErrorRequestId \?\? requestId/);
+  assert.match(rewriteUtilSource, /requestId: params\.priorErrorRequestId \?\? params\.requestId/);
 
   // 后端：普通发送在开流失败时把已落库的用户/助手消息 ID 回传，控制器在 JSON 与 SSE 错误里透出
   assert.match(backendService, /attachPersistedMessageIds\(withSessionId\(enriched, realSessionId\)/);

@@ -224,3 +224,68 @@ export function resolveRewriteMessagesAfterStreamEnd<T extends RewriteMessage>(
       : hasRewritePartialContent(current, requestId);
   return hadPartial ? current : snapshot;
 }
+
+/**
+ * 本地未落库消息重试是否转化为就地编辑，以及本次发送要携带的 editUserMessageId。
+ * 没有会话 ID 的草稿会话无法定位服务端用户消息，不携带 editUserMessageId，按普通新消息重发。
+ */
+export function resolveRetryEditUserMessageId(params: {
+  sessionId: string | null;
+  explicitEditUserMessageId?: number;
+  explicitRewrite: boolean;
+  retryTurn: { userMessageId?: number } | null;
+}): { retryEdit: boolean; editUserMessageId?: number } {
+  const retryEdit = Boolean(params.sessionId) && !params.explicitRewrite && params.retryTurn?.userMessageId != null;
+  const editUserMessageId =
+    params.explicitEditUserMessageId ?? (retryEdit ? params.retryTurn?.userMessageId : undefined);
+  return { retryEdit, editUserMessageId };
+}
+
+export type RewriteFailureStreamState = {
+  status: 'error' | 'stopped';
+  requestId: string | null;
+  error: string | null;
+};
+
+export type RewriteFailureEndState<T extends RewriteMessage> = {
+  messages: T[];
+  stream: RewriteFailureStreamState;
+  syncPersisted: boolean;
+};
+
+/**
+ * 改写流失败或中止后的收尾状态：
+ * - 失败：恢复改写前快照且不追加错误气泡，错误请求 ID 沿用上一次失败（没有则用本次请求 ID）；
+ * - 中止：按点击停止时是否已有可见部分内容决定保留或恢复，并记录是否需要补回落库 ID。
+ */
+export function resolveRewriteFailureEndState<T extends RewriteMessage>(
+  snapshot: T[],
+  current: T[],
+  params: {
+    requestId: string;
+    aborted: boolean;
+    failureMessage: string;
+    hadPartialAtStop?: boolean;
+    priorErrorRequestId?: string | null;
+  }
+): RewriteFailureEndState<T> {
+  if (params.aborted) {
+    const resolved = resolveRewriteMessagesAfterStreamEnd(snapshot, current, params.requestId, {
+      hadPartialAtStop: params.hadPartialAtStop
+    });
+    return {
+      messages: resolved,
+      stream: { status: 'stopped', requestId: null, error: null },
+      syncPersisted: resolved !== snapshot
+    };
+  }
+  return {
+    messages: snapshot,
+    stream: {
+      status: 'error',
+      requestId: params.priorErrorRequestId ?? params.requestId,
+      error: params.failureMessage
+    },
+    syncPersisted: false
+  };
+}

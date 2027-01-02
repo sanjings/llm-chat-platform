@@ -227,6 +227,31 @@ describe('chat stream failure and interruption', () => {
     expect(response.writableEnded).toBe(true);
   });
 
+  it('includes userMessageId in the JSON error when the stream fails before the first byte is written', async () => {
+    const { controller, chatService, response, stream, saveAssistantMsg } = setup();
+    chatService.chatStream.mockResolvedValueOnce({
+      stream,
+      sessionId: 'session-1',
+      provider: 'openai_compatible',
+      modelId: ACTIVE_MODEL_ID,
+      userMessageId: 12
+    });
+    await start(controller, response);
+
+    stream.emit('error', Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' }));
+    await tick();
+
+    expect(response.headersSent).toBe(true);
+    expect(response.jsonBody).toEqual(
+      expect.objectContaining({
+        code: 500,
+        data: expect.objectContaining({ code: 'timeout', sessionId: 'session-1', userMessageId: 12 })
+      })
+    );
+    expect(saveAssistantMsg).not.toHaveBeenCalled();
+    expect(response.writableEnded).toBe(true);
+  });
+
   it('writes save_failed over the still-open SSE when the client stops via cancel and saving fails', async () => {
     const saveAssistantMsg = jest.fn().mockRejectedValue(new Error('database unavailable'));
     const { controller, response, stream } = setup(saveAssistantMsg);

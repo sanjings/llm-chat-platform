@@ -178,7 +178,13 @@ export class ChatController {
         if (!res.writableEnded) {
           // 之前 setHeader 了 SSE，这里必须改回 JSON，前端才会按错误提示处理。
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.json(new StandardResponse(500, failure.message, { code: failure.code, sessionId }));
+          res.json(
+            new StandardResponse(500, failure.message, {
+              code: failure.code,
+              sessionId,
+              ...(userMessageId ? { userMessageId } : {})
+            })
+          );
         }
         return;
       }

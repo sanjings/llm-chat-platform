@@ -26,6 +26,8 @@ import {
   attachSavedUserId,
   hasRewritePartialContent,
   resolveLocalRetryTurn,
+  resolveRetryEditUserMessageId,
+  resolveRewriteFailureEndState,
   resolveRewriteMessagesAfterStreamEnd,
   type RetryLocalTarget
 } from '@/utils/messageRewrite';
@@ -349,8 +351,12 @@ export const useChatStore = create<ChatState>()((set, get) => {
         !explicitRewrite && options?.retryFailedLocal
           ? resolveLocalRetryTurn(currentMessages, options.retryFailedLocal)
           : null;
-      const editUserMessageId = explicitEditUserMessageId ?? retryTurn?.userMessageId;
-      const retryEdit = !explicitRewrite && retryTurn?.userMessageId != null;
+      const { retryEdit, editUserMessageId } = resolveRetryEditUserMessageId({
+        sessionId,
+        explicitEditUserMessageId,
+        explicitRewrite,
+        retryTurn
+      });
       const isRewrite = explicitRewrite || retryEdit;
       if (explicitRewrite) {
         if (!sessionId) return;
@@ -712,53 +718,32 @@ export const useChatStore = create<ChatState>()((set, get) => {
           networkFailed
         });
         if (isRewrite) {
-          if (aborted) {
-            const current = get().messagesBySession[sessionKey] || [];
-            const resolved = resolveRewriteMessagesAfterStreamEnd(snapshot, current, requestId, {
-              hadPartialAtStop: rewrite?.hadPartialAtStop
-            });
-            if (resolved === snapshot) {
-              set((state) => ({
-                messagesBySession: {
-                  ...state.messagesBySession,
-                  [sessionKey]: snapshot
-                },
-                streamBySession: {
-                  ...state.streamBySession,
-                  [sessionKey]: { status: 'stopped', requestId: null, error: null }
-                }
-              }));
-            } else {
-              set((state) => ({
-                streamBySession: {
-                  ...state.streamBySession,
-                  [sessionKey]: { status: 'stopped', requestId: null, error: null }
-                }
-              }));
-              if (sessionId) await syncPersistedIds(sessionId);
+          const rewriteFailure = resolveRewriteFailureEndState(snapshot, get().messagesBySession[sessionKey] || [], {
+            requestId,
+            aborted,
+            failureMessage,
+            hadPartialAtStop: rewrite?.hadPartialAtStop,
+            priorErrorRequestId
+          });
+          if (!aborted) message.error(failureMessage);
+          set((state) => ({
+            messagesBySession: {
+              ...state.messagesBySession,
+              [sessionKey]: rewriteFailure.messages
+            },
+            streamBySession: {
+              ...state.streamBySession,
+              [sessionKey]: rewriteFailure.stream
             }
-          } else {
-            message.error(failureMessage);
-            set((state) => ({
-              messagesBySession: {
-                ...state.messagesBySession,
-                [sessionKey]: snapshot
-              },
-              streamBySession: {
-                ...state.streamBySession,
-                [sessionKey]: {
-                  status: 'error',
-                  requestId: priorErrorRequestId ?? requestId,
-                  error: failureMessage
-                }
-              }
-            }));
-          }
-        } else if (!aborted) {
+          }));
+          if (rewriteFailure.syncPersisted && sessionId) await syncPersistedIds(sessionId);
+          return;
+        }
+        if (!aborted) {
           message.error(failureMessage);
         }
         // 改写失败已恢复原历史并给出提示，不再把额度提示写进新气泡。
-        if (!isRewrite && quotaFailed) {
+        if (quotaFailed) {
           set((state) => {
             const prev = state.messagesBySession[sessionKey] || [];
             const next = [...prev];
