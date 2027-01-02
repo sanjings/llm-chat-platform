@@ -59,6 +59,14 @@ export class UpdateSessionSystemPromptDto {
   systemPrompt?: string | null;
 }
 
+export class UpdateSessionModelDto {
+  @ApiProperty({ example: 'qwen3.8-flash', description: '目标模型 ID，须在当前用户可用的可选模型列表中' })
+  @IsNotEmpty({ message: '模型不能为空' })
+  @IsString({ message: '模型 ID 须为字符串' })
+  @MaxLength(64, { message: '模型 ID 不能超过 64 个字符' })
+  modelId: string;
+}
+
 export class BatchDeleteSessionsDto {
   @ApiProperty({
     type: [String],

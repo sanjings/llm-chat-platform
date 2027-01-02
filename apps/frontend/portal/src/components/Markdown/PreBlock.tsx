@@ -1,10 +1,21 @@
-import { Children, isValidElement, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  Children,
+  isValidElement,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentPropsWithoutRef,
+  type ReactNode
+} from 'react';
 import { CheckOutlined, CopyOutlined } from '@ant-design/icons';
-import type { Components } from 'react-markdown';
+import type { ExtraProps } from 'react-markdown';
 import { copyTextToClipboard, extractCodeLanguage } from '@/utils/codeBlock';
+import MermaidBlock from './MermaidBlock';
 import './PreBlock.scss';
 
 const COPY_FEEDBACK_MS = 1600;
+
+type PreBlockProps = ComponentPropsWithoutRef<'pre'> & ExtraProps & { streaming?: boolean };
 
 const extractText = (node: unknown): string => {
   if (node == null) return '';
@@ -25,7 +36,7 @@ const firstCodeProps = (children: ReactNode): { className?: string; innerChildre
   return { className, innerChildren };
 };
 
-const PreBlock: NonNullable<Components['pre']> = ({ className, children, ...props }) => {
+const PreBlock = ({ className, children, streaming = false, ...props }: PreBlockProps) => {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
 
@@ -53,6 +64,10 @@ const PreBlock: NonNullable<Components['pre']> = ({ className, children, ...prop
       timerRef.current = null;
     }, COPY_FEEDBACK_MS);
   };
+
+  if (lang === 'mermaid') {
+    return <MermaidBlock code={codeText} streaming={streaming} />;
+  }
 
   return (
     <div className="pre-block-wrapper">

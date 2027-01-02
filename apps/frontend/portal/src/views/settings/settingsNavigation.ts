@@ -16,12 +16,23 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
 export type SettingsLocationState = {
   /** 进入设置前所在的对话路由，返回时原样跳回。 */
   from?: string;
+  /** 指定进入设置后默认打开的分区，例如模型不可用时直达「模型与密钥」。 */
+  section?: SettingsSectionKey;
 };
 
 /** 只接受对话路由，避免把用户带回登录页或外部地址。 */
 const CHAT_PATH_REG = /^\/chat(?:\/[^/?#]+)?$/;
 
-export const createSettingsEntryState = (from: string): SettingsLocationState => ({ from });
+export const createSettingsEntryState = (from: string, section?: SettingsSectionKey): SettingsLocationState => ({
+  from,
+  ...(section ? { section } : {})
+});
+
+/** 校验入口带来的分区参数，非法或缺省时回到「通用」。 */
+export const resolveSettingsSection = (state: unknown): SettingsSectionKey => {
+  const section = (state as SettingsLocationState | null)?.section;
+  return SETTINGS_SECTIONS.some((item) => item.key === section) ? (section as SettingsSectionKey) : 'general';
+};
 
 /** 直接访问或刷新设置页时 state 会丢失，此时回到新对话页。 */
 export const resolveSettingsReturnPath = (state: unknown): string => {

@@ -1,5 +1,6 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { SessionService } from './session.service';
+import { ActiveStreamRegistry } from 'src/modules/chat/utils/active-stream-registry';
 
 const ENV_KEY = 'PAGINATION_MAX_PAGE_SIZE';
 const savedMaxPageSize = process.env[ENV_KEY];
@@ -24,7 +25,7 @@ describe('SessionService.getList 分页与置顶排序契约', () => {
     delete process.env[ENV_KEY];
     findMany = jest.fn().mockResolvedValue(rows);
     count = jest.fn().mockResolvedValue(45);
-    service = new SessionService({ session: { findMany, count } } as never);
+    service = new SessionService({ session: { findMany, count } } as never, new ActiveStreamRegistry());
   });
 
   afterAll(() => {
@@ -101,7 +102,7 @@ describe('SessionService.updatePin 会话置顶与归属权校验', () => {
   beforeEach(() => {
     findUnique = jest.fn();
     update = jest.fn();
-    service = new SessionService({ session: { findUnique, update } } as never);
+    service = new SessionService({ session: { findUnique, update } } as never, new ActiveStreamRegistry());
   });
 
   it('置顶未置顶的会话时写入当前时间，取消置顶时清空 pinnedAt', async () => {
@@ -151,7 +152,7 @@ describe('SessionService.batchDelete 批量删除与归属权校验', () => {
   beforeEach(() => {
     findMany = jest.fn();
     deleteMany = jest.fn();
-    service = new SessionService({ session: { findMany, deleteMany } } as never);
+    service = new SessionService({ session: { findMany, deleteMany } } as never, new ActiveStreamRegistry());
   });
 
   it('去重后批量删除当前用户的多个会话，并返回实际删除的 ID 与数量', async () => {
@@ -200,5 +201,128 @@ describe('SessionService.batchDelete 批量删除与归属权校验', () => {
     await expect(service.batchDelete(['  ', ''], 'user-1')).rejects.toBeInstanceOf(BadRequestException);
     expect(findMany).not.toHaveBeenCalled();
     expect(deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('SessionService.createSession 首问标题清洗', () => {
+  it('纯文件首问剥离协议块生成「分析 <文件名>」，图文混合取正文首行', async () => {
+    const create = jest.fn().mockResolvedValue({ id: 's1', title: 'ok' });
+    const service = new SessionService({ session: { create } } as never, new ActiveStreamRegistry());
+
+    await service.createSession(
+      'user-1',
+      '<<<FILE name="server-error.log" size="10" lines="1">>>\nlog\n<<<END FILE>>>'
+    );
+    expect(create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ title: '分析 server-error.log' }) })
+    );
+
+    await service.createSession(
+      'user-1',
+      '帮我排查超时\n\n<<<FILE name="server-error.log" size="10" lines="1">>>\nlog\n<<<END FILE>>>'
+    );
+    expect(create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ title: '帮我排查超时' }) })
+    );
+  });
+});
+
+describe('SessionService.updateModel 会话内切换模型', () => {
+  let findUnique: jest.Mock;
+  let update: jest.Mock;
+  let findProviderKeys: jest.Mock;
+  let activeStreams: ActiveStreamRegistry;
+  let service: SessionService;
+  const savedDashscope = process.env.DASHSCOPE_API_KEY;
+  const savedDeepseek = process.env.DEEPSEEK_API_KEY;
+  const savedProvider = process.env.LLM_PROVIDER;
+  const savedApiKey = process.env.LLM_API_KEY;
+  const savedDashscopeModels = process.env.LLM_DASHSCOPE_MODELS;
+  const savedDeepseekModels = process.env.LLM_DEEPSEEK_MODELS;
+
+  beforeEach(() => {
+    delete process.env.DASHSCOPE_API_KEY;
+    delete process.env.DEEPSEEK_API_KEY;
+    delete process.env.LLM_PROVIDER;
+    delete process.env.LLM_API_KEY;
+    delete process.env.LLM_DASHSCOPE_MODELS;
+    delete process.env.LLM_DEEPSEEK_MODELS;
+    findUnique = jest.fn().mockResolvedValue({ id: 's1', userId: 'user-1' });
+    update = jest.fn().mockResolvedValue({ ...rows[0], id: 's1', llmModelId: 'qwen3.8-flash' });
+    findProviderKeys = jest.fn().mockResolvedValue([]);
+    activeStreams = new ActiveStreamRegistry();
+    service = new SessionService(
+      { session: { findUnique, update }, userProviderKey: { findMany: findProviderKeys } } as never,
+      activeStreams
+    );
+  });
+
+  afterEach(() => {
+    const restore = (key: string, value: string | undefined) => {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    };
+    restore('DASHSCOPE_API_KEY', savedDashscope);
+    restore('DEEPSEEK_API_KEY', savedDeepseek);
+    restore('LLM_PROVIDER', savedProvider);
+    restore('LLM_API_KEY', savedApiKey);
+    restore('LLM_DASHSCOPE_MODELS', savedDashscopeModels);
+    restore('LLM_DEEPSEEK_MODELS', savedDeepseekModels);
+  });
+
+  it('校验归属并更新会话绑定模型，返回会话项', async () => {
+    process.env.DASHSCOPE_API_KEY = 'platform-key';
+
+    const result = await service.updateModel('s1', 'user-1', ' qwen3.8-flash ');
+
+    expect(findUnique).toHaveBeenCalledWith({ where: { id: 's1' }, select: { id: true, userId: true } });
+    expect(findProviderKeys).toHaveBeenCalledWith({ where: { userId: 'user-1' }, select: { provider: true } });
+    expect(update).toHaveBeenCalledWith({
+      where: { id: 's1' },
+      data: { llmModelId: 'qwen3.8-flash' },
+      select: expect.objectContaining({ llmModelId: true })
+    });
+    expect(result.llmModelId).toBe('qwen3.8-flash');
+  });
+
+  it('匹配模型目录时大小写不敏感并写回目录内规范 ID', async () => {
+    process.env.DASHSCOPE_API_KEY = 'platform-key';
+
+    await service.updateModel('s1', 'user-1', 'QWEN3.8-FLASH');
+
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { llmModelId: 'qwen3.8-flash' } }));
+  });
+
+  it('用户已配置对应服务商 Key 时也可切换到该模型', async () => {
+    findProviderKeys.mockResolvedValue([{ provider: 'openai_compatible' }]);
+
+    await service.updateModel('s1', 'user-1', 'deepseek-v4-pro');
+
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { llmModelId: 'deepseek-v4-pro' } }));
+  });
+
+  it('不存在的会话返回 400，他人会话返回 403', async () => {
+    findUnique.mockResolvedValueOnce(null);
+    await expect(service.updateModel('missing', 'user-1', 'qwen3.8-flash')).rejects.toBeInstanceOf(BadRequestException);
+
+    findUnique.mockResolvedValueOnce({ id: 's2', userId: 'user-2' });
+    await expect(service.updateModel('s2', 'user-1', 'qwen3.8-flash')).rejects.toBeInstanceOf(ForbiddenException);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('流式进行中拒绝切换模型', async () => {
+    process.env.DASHSCOPE_API_KEY = 'platform-key';
+    activeStreams.set('s1', { userId: 'user-1', cancel: jest.fn(async () => undefined) });
+
+    await expect(service.updateModel('s1', 'user-1', 'qwen3.8-flash')).rejects.toBeInstanceOf(ConflictException);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('目标模型不在目录或缺少可用 Key 时返回 400 且不更新', async () => {
+    await expect(service.updateModel('s1', 'user-1', 'not-a-model')).rejects.toThrow('模型不可用');
+    await expect(service.updateModel('s1', 'user-1', '   ')).rejects.toThrow('模型不能为空');
+    await expect(service.updateModel('s1', 'user-1', 'qwen3.8-flash')).rejects.toThrow('未配置通义 DashScope API Key');
+    await expect(service.updateModel('s1', 'user-1', 'deepseek-v4-pro')).rejects.toThrow('未配置 DeepSeek API Key');
+    expect(update).not.toHaveBeenCalled();
   });
 });

@@ -11,8 +11,8 @@ export type ChatRewriteIntent =
   | { type: 'regenerate'; sessionId: string; assistantMessageId: number };
 
 export type PreparedRewrite =
-  | { type: 'edit'; sessionId: string; userMessageId: number; content: string }
-  | { type: 'regenerate'; sessionId: string; assistantMessageId: number };
+  | { type: 'edit'; sessionId: string; userMessageId: number; content: string; modelId?: string }
+  | { type: 'regenerate'; sessionId: string; assistantMessageId: number; modelId?: string };
 
 export class ChatRewriteError extends Error {
   constructor(message: string) {

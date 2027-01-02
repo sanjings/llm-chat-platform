@@ -103,7 +103,7 @@ test('首问失败重试成功后复用普通发送的建会话回调，自动�
   const itemSource = readPortal('views/chat/components/Window/Message/Item.tsx');
   const storeSource = readPortal('store/chat.ts');
 
-  assert.match(windowSource, /onSessionCreated=\{onSessionCreated\}/);
+  assert.match(windowSource, /onSessionCreated=\{handleSessionCreated\}/);
   assert.match(listSource, /onSessionCreated\?: \(sessionId: string\) => void/);
   assert.match(listSource, /onSessionCreated=\{onSessionCreated\}/);
   assert.match(itemSource, /onSessionCreated\?: \(sessionId: string\) => void/);
@@ -133,7 +133,7 @@ test('仅输出思考没有正文就失败时仍显示一键重试，不显示�
   assert.match(actionBarCondition[1], /canRegenerate/);
   assert.match(actionBarCondition[1], /isFailedMessage/);
   assert.match(itemSource, /aria-label="一键重试"/);
-  assert.match(itemSource, /disabled=\{busy\}/);
+  assert.match(itemSource, /disabled=\{retryDisabled\}/);
 });
 
 test('仅思考无正文的失败轮重试只重发一次原问并剔除失败副本，不重复上下文', () => {

@@ -1,3 +1,5 @@
+import { formatSize, parseFileBlocks, type ParsedFile } from './fileContext.ts';
+
 export type ExportableMessage = {
   role: string;
   content: string;
@@ -85,6 +87,59 @@ export const sanitizeExportFilename = (title?: string | null): string => {
 
 const formatRoleHeading = (role: string): string => (role === 'user' ? '用户' : '助手');
 
+const escapeHtmlText = (value: string): string =>
+  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** 取内容中最长连续反引号数量 + 1（至少 3 个），保证动态围栏不被附件内容中的反引号截断。 */
+export const resolveCodeFence = (content: string): string => {
+  let longest = 0;
+  let current = 0;
+  for (const char of content) {
+    if (char === '`') {
+      current += 1;
+      if (current > longest) longest = current;
+    } else {
+      current = 0;
+    }
+  }
+  return '`'.repeat(Math.max(3, longest + 1));
+};
+
+const resolveFenceLanguage = (name: string): string => {
+  const ext = name.includes('.') ? (name.split('.').pop() || '').toLowerCase() : '';
+  return /^[a-z0-9+#-]+$/.test(ext) ? ext : 'text';
+};
+
+export const formatFileAttachment = (file: ParsedFile): string => {
+  const escapedName = escapeHtmlText(file.name);
+  const lineCount = file.lines || (file.content ? file.content.split(/\r?\n/).length : 0);
+  const lines = lineCount.toLocaleString('en-US');
+  const fence = resolveCodeFence(file.content);
+  return [
+    `> 附件：${escapedName}（${formatSize(file.size)} · ${lines} 行）`,
+    '',
+    '<details>',
+    `<summary>查看附件内容：${escapedName}</summary>`,
+    '',
+    `${fence}${resolveFenceLanguage(file.name)}`,
+    file.content,
+    fence,
+    '</details>'
+  ].join('\n');
+};
+
+/** 仅清洗用户消息中的文件协议块：转换为可读附件摘要与折叠源码块，保留用户提问正文。 */
+export const cleanUserMessageContent = (content: string): string => {
+  const { files, text } = parseFileBlocks(content);
+  if (!files.length) return content;
+  const parts: string[] = [];
+  if (text) parts.push(text);
+  for (const file of files) {
+    parts.push(formatFileAttachment(file));
+  }
+  return parts.join('\n\n');
+};
+
 const quoteLines = (text: string): string =>
   text
     .replace(/\r\n/g, '\n')
@@ -105,7 +160,8 @@ export const formatSessionMarkdown = (
 
   for (const msg of messages) {
     if (msg.role !== 'user' && msg.role !== 'assistant') continue;
-    const content = (msg.content ?? '').replace(/\r\n/g, '\n').trim();
+    const rawContent = (msg.content ?? '').replace(/\r\n/g, '\n').trim();
+    const content = msg.role === 'user' ? cleanUserMessageContent(rawContent) : rawContent;
     const reasoning = (msg.reasoning ?? '').replace(/\r\n/g, '\n').trim();
     if (!content && !reasoning) continue;
 

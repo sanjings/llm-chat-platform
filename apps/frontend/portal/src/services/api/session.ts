@@ -14,6 +14,10 @@ export type SessionItem = RequestSessionListResponse['list'][number] & {
 export const requestSessionUpdateSystemPrompt = (id: string, systemPrompt: string | null) =>
   requestPost<SessionItem>('/api/session/system-prompt/update', { id, systemPrompt });
 
+/** 切换会话绑定的模型（仅对后续新消息、编辑重发、重新生成生效；流式进行中不可切换）。 */
+export const requestSessionUpdateModel = (id: string, modelId: string) =>
+  requestPut<SessionItem>(`/api/session/${encodeURIComponent(id)}/model`, { modelId });
+
 export type SessionListPageResponse = Omit<RequestSessionListResponse, 'list'> & {
   list: SessionItem[];
 };

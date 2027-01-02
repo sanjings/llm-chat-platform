@@ -23,8 +23,11 @@ import {
   applyRegenerateAssistant,
   assignPersistedMessageIds,
   attachSavedAssistantId,
+  attachSavedUserId,
   hasRewritePartialContent,
   resolveLocalRetryTurn,
+  resolveRetryEditUserMessageId,
+  resolveRewriteFailureEndState,
   resolveRewriteMessagesAfterStreamEnd,
   type RetryLocalTarget
 } from '@/utils/messageRewrite';
@@ -37,6 +40,8 @@ export type Message = PartialKey<
   requestId?: string;
   /** 推理过程。有思考时和正文分开；普通消息没有该字段。 */
   reasoning?: string | null;
+  /** 生成该条助手回复的模型 ID；历史存量消息可能为空。 */
+  modelId?: string | null;
 };
 
 export const DRAFT_SESSION_KEY = '__draft__';
@@ -52,6 +57,8 @@ type SessionStreamState = {
 type SendMessageOptions = {
   onSessionCreated?: (sessionId: string) => void;
   onSessionUpdated?: () => void;
+  onModelSwitched?: (modelId: string) => void;
+  enableThinking?: boolean;
   editUserMessageId?: number;
   regenerateAssistantMessageId?: number;
   /** 本地未落库消息的一键重试：按原用户内容重发，并移除失败的用户副本与错误助手气泡 */
@@ -334,16 +341,24 @@ export const useChatStore = create<ChatState>()((set, get) => {
       options,
       systemPrompt
     ) => {
-      const editUserMessageId = options?.editUserMessageId;
+      const explicitEditUserMessageId = options?.editUserMessageId;
       const regenerateAssistantMessageId = options?.regenerateAssistantMessageId;
-      const isRewrite = editUserMessageId != null || regenerateAssistantMessageId != null;
+      const explicitRewrite = explicitEditUserMessageId != null || regenerateAssistantMessageId != null;
       const content = text.trim();
       const sessionKey = getSessionKey(sessionId);
+      const currentMessages = get().messagesBySession[sessionKey] || [];
       const retryTurn =
-        !isRewrite && options?.retryFailedLocal
-          ? resolveLocalRetryTurn(get().messagesBySession[sessionKey] || [], options.retryFailedLocal)
+        !explicitRewrite && options?.retryFailedLocal
+          ? resolveLocalRetryTurn(currentMessages, options.retryFailedLocal)
           : null;
-      if (isRewrite) {
+      const { retryEdit, editUserMessageId } = resolveRetryEditUserMessageId({
+        sessionId,
+        explicitEditUserMessageId,
+        explicitRewrite,
+        retryTurn
+      });
+      const isRewrite = explicitRewrite || retryEdit;
+      if (explicitRewrite) {
         if (!sessionId) return;
         if (editUserMessageId != null && !content) return;
       } else if (options?.retryFailedLocal) {
@@ -357,18 +372,30 @@ export const useChatStore = create<ChatState>()((set, get) => {
       const userLocalId = createLocalId();
       const assistantLocalId = createLocalId();
       const controller = new AbortController();
-      const snapshot = [...(retryTurn ? retryTurn.messages : get().messagesBySession[sessionKey] || [])];
-      const assistantPlaceholder = { localId: assistantLocalId, requestId };
+      const previousStream = get().streamBySession[sessionKey];
+      const priorErrorRequestId = previousStream?.status === 'error' ? previousStream.requestId : null;
+      const snapshot = [...(isRewrite ? currentMessages : retryTurn ? retryTurn.messages : currentMessages)];
+      const assistantPlaceholder = {
+        localId: assistantLocalId,
+        requestId,
+        ...(modelId ? { modelId } : {})
+      };
       let nextMessages: Message[] | null = null;
       if (editUserMessageId != null) {
-        nextMessages = applyEditUserMessage(snapshot, editUserMessageId, content, assistantPlaceholder);
+        nextMessages = applyEditUserMessage(snapshot, editUserMessageId, sendContent, assistantPlaceholder);
       } else if (regenerateAssistantMessageId != null) {
         nextMessages = applyRegenerateAssistant(snapshot, regenerateAssistantMessageId, assistantPlaceholder);
       } else {
         nextMessages = [
           ...snapshot,
           { role: 'user', content: sendContent, localId: userLocalId },
-          { role: 'assistant', content: '', localId: assistantLocalId, requestId }
+          {
+            role: 'assistant',
+            content: '',
+            localId: assistantLocalId,
+            requestId,
+            ...(modelId ? { modelId } : {})
+          }
         ];
       }
       if (!nextMessages) return;
@@ -499,9 +526,10 @@ export const useChatStore = create<ChatState>()((set, get) => {
           modelId,
           responseFormat,
           signal: controller.signal,
-          editUserMessageId,
+          editUserMessageId: isRewrite ? editUserMessageId : undefined,
           regenerateAssistantMessageId,
           systemPrompt,
+          ...(typeof options?.enableThinking === 'boolean' ? { enableThinking: options.enableThinking } : {}),
           // 响应头一到就登记后端会话 ID：停止按钮的协作取消要用。
           onSessionId: (createdId) => streamBackendSessionIds.set(sessionKey, createdId)
         });
@@ -552,6 +580,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
         removeEmptyAssistant();
 
         const createdSessionId = result.sessionId;
+        let notifiedSession = false;
         if (!sessionId && createdSessionId) {
           set((state) => {
             const draftMessages = state.messagesBySession[sessionKey] || [];
@@ -569,7 +598,14 @@ export const useChatStore = create<ChatState>()((set, get) => {
             };
           });
           controllers.delete(sessionKey);
-          options?.onSessionCreated?.(createdSessionId);
+          if (modelId) {
+            options?.onModelSwitched?.(modelId);
+            notifiedSession = Boolean(options?.onModelSwitched);
+          }
+          if (options?.onSessionCreated) {
+            options?.onSessionCreated?.(createdSessionId);
+            notifiedSession = true;
+          }
         } else {
           set((state) => ({
             streamBySession: {
@@ -582,7 +618,11 @@ export const useChatStore = create<ChatState>()((set, get) => {
         if (persistedSessionId) {
           await syncPersistedIds(persistedSessionId);
         }
-        options?.onSessionUpdated?.();
+        if (sessionId && modelId && !notifiedSession) {
+          options?.onModelSwitched?.(modelId);
+          notifiedSession = Boolean(options?.onModelSwitched);
+        }
+        if (!notifiedSession) options?.onSessionUpdated?.();
       } catch (error) {
         if (rafIds.has(sessionKey)) {
           cancelAnimationFrame(rafIds.get(sessionKey)!);
@@ -615,6 +655,24 @@ export const useChatStore = create<ChatState>()((set, get) => {
           set((state) => {
             const prev = state.messagesBySession[sessionKey] || [];
             const nextMessages = attachSavedAssistantId(prev, requestId, savedAssistantMessageId);
+            if (!nextMessages) return state;
+            return {
+              ...state,
+              messagesBySession: {
+                ...state.messagesBySession,
+                [sessionKey]: nextMessages
+              }
+            };
+          });
+        }
+        const savedUserMessageId =
+          !isRewrite && (error instanceof ChatRequestError || error instanceof ChatStreamError)
+            ? error.userMessageId
+            : null;
+        if (savedUserMessageId) {
+          set((state) => {
+            const prev = state.messagesBySession[sessionKey] || [];
+            const nextMessages = attachSavedUserId(prev, userLocalId, savedUserMessageId);
             if (!nextMessages) return state;
             return {
               ...state,
@@ -660,53 +718,32 @@ export const useChatStore = create<ChatState>()((set, get) => {
           networkFailed
         });
         if (isRewrite) {
-          if (aborted) {
-            const current = get().messagesBySession[sessionKey] || [];
-            const resolved = resolveRewriteMessagesAfterStreamEnd(snapshot, current, requestId, {
-              hadPartialAtStop: rewrite?.hadPartialAtStop
-            });
-            if (resolved === snapshot) {
-              set((state) => ({
-                messagesBySession: {
-                  ...state.messagesBySession,
-                  [sessionKey]: snapshot
-                },
-                streamBySession: {
-                  ...state.streamBySession,
-                  [sessionKey]: { status: 'stopped', requestId: null, error: null }
-                }
-              }));
-            } else {
-              set((state) => ({
-                streamBySession: {
-                  ...state.streamBySession,
-                  [sessionKey]: { status: 'stopped', requestId: null, error: null }
-                }
-              }));
-              if (sessionId) await syncPersistedIds(sessionId);
+          const rewriteFailure = resolveRewriteFailureEndState(snapshot, get().messagesBySession[sessionKey] || [], {
+            requestId,
+            aborted,
+            failureMessage,
+            hadPartialAtStop: rewrite?.hadPartialAtStop,
+            priorErrorRequestId
+          });
+          if (!aborted) message.error(failureMessage);
+          set((state) => ({
+            messagesBySession: {
+              ...state.messagesBySession,
+              [sessionKey]: rewriteFailure.messages
+            },
+            streamBySession: {
+              ...state.streamBySession,
+              [sessionKey]: rewriteFailure.stream
             }
-          } else {
-            message.error(failureMessage);
-            set((state) => ({
-              messagesBySession: {
-                ...state.messagesBySession,
-                [sessionKey]: snapshot
-              },
-              streamBySession: {
-                ...state.streamBySession,
-                [sessionKey]: {
-                  status: 'error',
-                  requestId,
-                  error: failureMessage
-                }
-              }
-            }));
-          }
-        } else if (!aborted) {
+          }));
+          if (rewriteFailure.syncPersisted && sessionId) await syncPersistedIds(sessionId);
+          return;
+        }
+        if (!aborted) {
           message.error(failureMessage);
         }
         // 改写失败已恢复原历史并给出提示，不再把额度提示写进新气泡。
-        if (!isRewrite && quotaFailed) {
+        if (quotaFailed) {
           set((state) => {
             const prev = state.messagesBySession[sessionKey] || [];
             const next = [...prev];
@@ -720,7 +757,13 @@ export const useChatStore = create<ChatState>()((set, get) => {
               }
             }
             if (!found) {
-              next.push({ role: 'assistant', content: failureMessage, localId: assistantLocalId, requestId });
+              next.push({
+                role: 'assistant',
+                content: failureMessage,
+                localId: assistantLocalId,
+                requestId,
+                ...(modelId ? { modelId } : {})
+              });
             }
             return {
               ...state,
@@ -746,7 +789,13 @@ export const useChatStore = create<ChatState>()((set, get) => {
               }
             }
             if (!found) {
-              next.push({ role: 'assistant', content: failureMessage, localId: assistantLocalId, requestId });
+              next.push({
+                role: 'assistant',
+                content: failureMessage,
+                localId: assistantLocalId,
+                requestId,
+                ...(modelId ? { modelId } : {})
+              });
             }
             return {
               ...state,
@@ -782,8 +831,16 @@ export const useChatStore = create<ChatState>()((set, get) => {
             };
           });
           controllers.delete(sessionKey);
-          options?.onSessionCreated?.(createdSessionId);
-          options?.onSessionUpdated?.();
+          let notifiedSession = false;
+          if (modelId) {
+            options?.onModelSwitched?.(modelId);
+            notifiedSession = Boolean(options?.onModelSwitched);
+          }
+          if (options?.onSessionCreated) {
+            options?.onSessionCreated?.(createdSessionId);
+            notifiedSession = true;
+          }
+          if (!notifiedSession) options?.onSessionUpdated?.();
         } else {
           set((state) => ({
             streamBySession: {

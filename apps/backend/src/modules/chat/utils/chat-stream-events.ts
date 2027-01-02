@@ -17,6 +17,8 @@ export type ChatStreamErrorPayload = {
   message: string;
   /** 已落库的失败助手消息 ID；未保存或保存失败时不带。 */
   assistantMessageId?: number;
+  /** 普通发送已落库的用户消息 ID；改写或未写入时不带。 */
+  userMessageId?: number;
 };
 
 /**
@@ -93,13 +95,15 @@ export const classifyStreamError = (
 export const formatChatStreamError = (
   code: ChatStreamErrorCode,
   message: string,
-  assistantMessageId?: number | null
+  assistantMessageId?: number | null,
+  userMessageId?: number | null
 ): string => {
   const payload: ChatStreamErrorPayload = {
     type: 'chat-error',
     code,
     message,
-    ...(assistantMessageId != null ? { assistantMessageId } : {})
+    ...(assistantMessageId != null ? { assistantMessageId } : {}),
+    ...(userMessageId != null ? { userMessageId } : {})
   };
   return `\n\nevent: ${CHAT_STREAM_ERROR_EVENT}\ndata: ${JSON.stringify(payload)}\n\n`;
 };

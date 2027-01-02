@@ -16,6 +16,8 @@
     "src/views/settings/settingsNavigation.ts",
     "src/utils/theme.ts",
     "src/utils/defaultModel.ts",
+    "src/utils/chatModels.ts",
+    "src/utils/promptPresets.ts",
     "src/utils/nickname.ts",
     "src/utils/password.ts",
     "src/utils/quotaExhausted.ts",
@@ -23,6 +25,8 @@
     "src/utils/messageRewrite.ts",
     "src/utils/exportMarkdown.ts",
     "src/utils/codeBlock.ts",
+    "src/utils/mathPreprocess.ts",
+    "src/components/Markdown/katexSanitizeSchema.ts",
     "src/utils/fileContext.ts",
     "src/utils/plainText.ts",
     "src/utils/shareCard.ts"

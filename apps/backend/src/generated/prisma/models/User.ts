@@ -217,6 +217,7 @@ export type UserWhereInput = {
   sessions?: Prisma.SessionListRelationFilter
   sessionGroups?: Prisma.SessionGroupListRelationFilter
   providerKeys?: Prisma.UserProviderKeyListRelationFilter
+  promptPresets?: Prisma.UserPromptPresetListRelationFilter
 }
 
 export type UserOrderByWithRelationInput = {
@@ -232,6 +233,7 @@ export type UserOrderByWithRelationInput = {
   sessions?: Prisma.SessionOrderByRelationAggregateInput
   sessionGroups?: Prisma.SessionGroupOrderByRelationAggregateInput
   providerKeys?: Prisma.UserProviderKeyOrderByRelationAggregateInput
+  promptPresets?: Prisma.UserPromptPresetOrderByRelationAggregateInput
   _relevance?: Prisma.UserOrderByRelevanceInput
 }
 
@@ -251,6 +253,7 @@ export type UserWhereUniqueInput = Prisma.AtLeast<{
   sessions?: Prisma.SessionListRelationFilter
   sessionGroups?: Prisma.SessionGroupListRelationFilter
   providerKeys?: Prisma.UserProviderKeyListRelationFilter
+  promptPresets?: Prisma.UserPromptPresetListRelationFilter
 }, "id" | "phone" | "email">
 
 export type UserOrderByWithAggregationInput = {
@@ -296,6 +299,7 @@ export type UserCreateInput = {
   sessions?: Prisma.SessionCreateNestedManyWithoutUserInput
   sessionGroups?: Prisma.SessionGroupCreateNestedManyWithoutUserInput
   providerKeys?: Prisma.UserProviderKeyCreateNestedManyWithoutUserInput
+  promptPresets?: Prisma.UserPromptPresetCreateNestedManyWithoutUserInput
 }
 
 export type UserUncheckedCreateInput = {
@@ -311,6 +315,7 @@ export type UserUncheckedCreateInput = {
   sessions?: Prisma.SessionUncheckedCreateNestedManyWithoutUserInput
   sessionGroups?: Prisma.SessionGroupUncheckedCreateNestedManyWithoutUserInput
   providerKeys?: Prisma.UserProviderKeyUncheckedCreateNestedManyWithoutUserInput
+  promptPresets?: Prisma.UserPromptPresetUncheckedCreateNestedManyWithoutUserInput
 }
 
 export type UserUpdateInput = {
@@ -326,6 +331,7 @@ export type UserUpdateInput = {
   sessions?: Prisma.SessionUpdateManyWithoutUserNestedInput
   sessionGroups?: Prisma.SessionGroupUpdateManyWithoutUserNestedInput
   providerKeys?: Prisma.UserProviderKeyUpdateManyWithoutUserNestedInput
+  promptPresets?: Prisma.UserPromptPresetUpdateManyWithoutUserNestedInput
 }
 
 export type UserUncheckedUpdateInput = {
@@ -341,6 +347,7 @@ export type UserUncheckedUpdateInput = {
   sessions?: Prisma.SessionUncheckedUpdateManyWithoutUserNestedInput
   sessionGroups?: Prisma.SessionGroupUncheckedUpdateManyWithoutUserNestedInput
   providerKeys?: Prisma.UserProviderKeyUncheckedUpdateManyWithoutUserNestedInput
+  promptPresets?: Prisma.UserPromptPresetUncheckedUpdateManyWithoutUserNestedInput
 }
 
 export type UserCreateManyInput = {
@@ -454,6 +461,20 @@ export type UserUpdateOneRequiredWithoutProviderKeysNestedInput = {
   update?: Prisma.XOR<Prisma.XOR<Prisma.UserUpdateToOneWithWhereWithoutProviderKeysInput, Prisma.UserUpdateWithoutProviderKeysInput>, Prisma.UserUncheckedUpdateWithoutProviderKeysInput>
 }
 
+export type UserCreateNestedOneWithoutPromptPresetsInput = {
+  create?: Prisma.XOR<Prisma.UserCreateWithoutPromptPresetsInput, Prisma.UserUncheckedCreateWithoutPromptPresetsInput>
+  connectOrCreate?: Prisma.UserCreateOrConnectWithoutPromptPresetsInput
+  connect?: Prisma.UserWhereUniqueInput
+}
+
+export type UserUpdateOneRequiredWithoutPromptPresetsNestedInput = {
+  create?: Prisma.XOR<Prisma.UserCreateWithoutPromptPresetsInput, Prisma.UserUncheckedCreateWithoutPromptPresetsInput>
+  connectOrCreate?: Prisma.UserCreateOrConnectWithoutPromptPresetsInput
+  upsert?: Prisma.UserUpsertWithoutPromptPresetsInput
+  connect?: Prisma.UserWhereUniqueInput
+  update?: Prisma.XOR<Prisma.XOR<Prisma.UserUpdateToOneWithWhereWithoutPromptPresetsInput, Prisma.UserUpdateWithoutPromptPresetsInput>, Prisma.UserUncheckedUpdateWithoutPromptPresetsInput>
+}
+
 export type UserCreateNestedOneWithoutSessionGroupsInput = {
   create?: Prisma.XOR<Prisma.UserCreateWithoutSessionGroupsInput, Prisma.UserUncheckedCreateWithoutSessionGroupsInput>
   connectOrCreate?: Prisma.UserCreateOrConnectWithoutSessionGroupsInput
@@ -480,6 +501,7 @@ export type UserCreateWithoutSessionsInput = {
   updateTime?: Date | string
   sessionGroups?: Prisma.SessionGroupCreateNestedManyWithoutUserInput
   providerKeys?: Prisma.UserProviderKeyCreateNestedManyWithoutUserInput
+  promptPresets?: Prisma.UserPromptPresetCreateNestedManyWithoutUserInput
 }
 
 export type UserUncheckedCreateWithoutSessionsInput = {
@@ -494,6 +516,7 @@ export type UserUncheckedCreateWithoutSessionsInput = {
   updateTime?: Date | string
   sessionGroups?: Prisma.SessionGroupUncheckedCreateNestedManyWithoutUserInput
   providerKeys?: Prisma.UserProviderKeyUncheckedCreateNestedManyWithoutUserInput
+  promptPresets?: Prisma.UserPromptPresetUncheckedCreateNestedManyWithoutUserInput
 }
 
 export type UserCreateOrConnectWithoutSessionsInput = {
@@ -524,6 +547,7 @@ export type UserUpdateWithoutSessionsInput = {
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   sessionGroups?: Prisma.SessionGroupUpdateManyWithoutUserNestedInput
   providerKeys?: Prisma.UserProviderKeyUpdateManyWithoutUserNestedInput
+  promptPresets?: Prisma.UserPromptPresetUpdateManyWithoutUserNestedInput
 }
 
 export type UserUncheckedUpdateWithoutSessionsInput = {
@@ -538,6 +562,7 @@ export type UserUncheckedUpdateWithoutSessionsInput = {
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   sessionGroups?: Prisma.SessionGroupUncheckedUpdateManyWithoutUserNestedInput
   providerKeys?: Prisma.UserProviderKeyUncheckedUpdateManyWithoutUserNestedInput
+  promptPresets?: Prisma.UserPromptPresetUncheckedUpdateManyWithoutUserNestedInput
 }
 
 export type UserCreateWithoutProviderKeysInput = {
@@ -552,6 +577,7 @@ export type UserCreateWithoutProviderKeysInput = {
   updateTime?: Date | string
   sessions?: Prisma.SessionCreateNestedManyWithoutUserInput
   sessionGroups?: Prisma.SessionGroupCreateNestedManyWithoutUserInput
+  promptPresets?: Prisma.UserPromptPresetCreateNestedManyWithoutUserInput
 }
 
 export type UserUncheckedCreateWithoutProviderKeysInput = {
@@ -566,6 +592,7 @@ export type UserUncheckedCreateWithoutProviderKeysInput = {
   updateTime?: Date | string
   sessions?: Prisma.SessionUncheckedCreateNestedManyWithoutUserInput
   sessionGroups?: Prisma.SessionGroupUncheckedCreateNestedManyWithoutUserInput
+  promptPresets?: Prisma.UserPromptPresetUncheckedCreateNestedManyWithoutUserInput
 }
 
 export type UserCreateOrConnectWithoutProviderKeysInput = {
@@ -596,6 +623,7 @@ export type UserUpdateWithoutProviderKeysInput = {
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   sessions?: Prisma.SessionUpdateManyWithoutUserNestedInput
   sessionGroups?: Prisma.SessionGroupUpdateManyWithoutUserNestedInput
+  promptPresets?: Prisma.UserPromptPresetUpdateManyWithoutUserNestedInput
 }
 
 export type UserUncheckedUpdateWithoutProviderKeysInput = {
@@ -610,6 +638,83 @@ export type UserUncheckedUpdateWithoutProviderKeysInput = {
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   sessions?: Prisma.SessionUncheckedUpdateManyWithoutUserNestedInput
   sessionGroups?: Prisma.SessionGroupUncheckedUpdateManyWithoutUserNestedInput
+  promptPresets?: Prisma.UserPromptPresetUncheckedUpdateManyWithoutUserNestedInput
+}
+
+export type UserCreateWithoutPromptPresetsInput = {
+  id?: string
+  phone: string
+  email?: string | null
+  password: string
+  nickname: string
+  avatar?: string | null
+  defaultModelId?: string | null
+  createTime?: Date | string
+  updateTime?: Date | string
+  sessions?: Prisma.SessionCreateNestedManyWithoutUserInput
+  sessionGroups?: Prisma.SessionGroupCreateNestedManyWithoutUserInput
+  providerKeys?: Prisma.UserProviderKeyCreateNestedManyWithoutUserInput
+}
+
+export type UserUncheckedCreateWithoutPromptPresetsInput = {
+  id?: string
+  phone: string
+  email?: string | null
+  password: string
+  nickname: string
+  avatar?: string | null
+  defaultModelId?: string | null
+  createTime?: Date | string
+  updateTime?: Date | string
+  sessions?: Prisma.SessionUncheckedCreateNestedManyWithoutUserInput
+  sessionGroups?: Prisma.SessionGroupUncheckedCreateNestedManyWithoutUserInput
+  providerKeys?: Prisma.UserProviderKeyUncheckedCreateNestedManyWithoutUserInput
+}
+
+export type UserCreateOrConnectWithoutPromptPresetsInput = {
+  where: Prisma.UserWhereUniqueInput
+  create: Prisma.XOR<Prisma.UserCreateWithoutPromptPresetsInput, Prisma.UserUncheckedCreateWithoutPromptPresetsInput>
+}
+
+export type UserUpsertWithoutPromptPresetsInput = {
+  update: Prisma.XOR<Prisma.UserUpdateWithoutPromptPresetsInput, Prisma.UserUncheckedUpdateWithoutPromptPresetsInput>
+  create: Prisma.XOR<Prisma.UserCreateWithoutPromptPresetsInput, Prisma.UserUncheckedCreateWithoutPromptPresetsInput>
+  where?: Prisma.UserWhereInput
+}
+
+export type UserUpdateToOneWithWhereWithoutPromptPresetsInput = {
+  where?: Prisma.UserWhereInput
+  data: Prisma.XOR<Prisma.UserUpdateWithoutPromptPresetsInput, Prisma.UserUncheckedUpdateWithoutPromptPresetsInput>
+}
+
+export type UserUpdateWithoutPromptPresetsInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  phone?: Prisma.StringFieldUpdateOperationsInput | string
+  email?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  password?: Prisma.StringFieldUpdateOperationsInput | string
+  nickname?: Prisma.StringFieldUpdateOperationsInput | string
+  avatar?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  defaultModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  sessions?: Prisma.SessionUpdateManyWithoutUserNestedInput
+  sessionGroups?: Prisma.SessionGroupUpdateManyWithoutUserNestedInput
+  providerKeys?: Prisma.UserProviderKeyUpdateManyWithoutUserNestedInput
+}
+
+export type UserUncheckedUpdateWithoutPromptPresetsInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  phone?: Prisma.StringFieldUpdateOperationsInput | string
+  email?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  password?: Prisma.StringFieldUpdateOperationsInput | string
+  nickname?: Prisma.StringFieldUpdateOperationsInput | string
+  avatar?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  defaultModelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  sessions?: Prisma.SessionUncheckedUpdateManyWithoutUserNestedInput
+  sessionGroups?: Prisma.SessionGroupUncheckedUpdateManyWithoutUserNestedInput
+  providerKeys?: Prisma.UserProviderKeyUncheckedUpdateManyWithoutUserNestedInput
 }
 
 export type UserCreateWithoutSessionGroupsInput = {
@@ -624,6 +729,7 @@ export type UserCreateWithoutSessionGroupsInput = {
   updateTime?: Date | string
   sessions?: Prisma.SessionCreateNestedManyWithoutUserInput
   providerKeys?: Prisma.UserProviderKeyCreateNestedManyWithoutUserInput
+  promptPresets?: Prisma.UserPromptPresetCreateNestedManyWithoutUserInput
 }
 
 export type UserUncheckedCreateWithoutSessionGroupsInput = {
@@ -638,6 +744,7 @@ export type UserUncheckedCreateWithoutSessionGroupsInput = {
   updateTime?: Date | string
   sessions?: Prisma.SessionUncheckedCreateNestedManyWithoutUserInput
   providerKeys?: Prisma.UserProviderKeyUncheckedCreateNestedManyWithoutUserInput
+  promptPresets?: Prisma.UserPromptPresetUncheckedCreateNestedManyWithoutUserInput
 }
 
 export type UserCreateOrConnectWithoutSessionGroupsInput = {
@@ -668,6 +775,7 @@ export type UserUpdateWithoutSessionGroupsInput = {
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   sessions?: Prisma.SessionUpdateManyWithoutUserNestedInput
   providerKeys?: Prisma.UserProviderKeyUpdateManyWithoutUserNestedInput
+  promptPresets?: Prisma.UserPromptPresetUpdateManyWithoutUserNestedInput
 }
 
 export type UserUncheckedUpdateWithoutSessionGroupsInput = {
@@ -682,6 +790,7 @@ export type UserUncheckedUpdateWithoutSessionGroupsInput = {
   updateTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   sessions?: Prisma.SessionUncheckedUpdateManyWithoutUserNestedInput
   providerKeys?: Prisma.UserProviderKeyUncheckedUpdateManyWithoutUserNestedInput
+  promptPresets?: Prisma.UserPromptPresetUncheckedUpdateManyWithoutUserNestedInput
 }
 
 
@@ -693,12 +802,14 @@ export type UserCountOutputType = {
   sessions: number
   sessionGroups: number
   providerKeys: number
+  promptPresets: number
 }
 
 export type UserCountOutputTypeSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   sessions?: boolean | UserCountOutputTypeCountSessionsArgs
   sessionGroups?: boolean | UserCountOutputTypeCountSessionGroupsArgs
   providerKeys?: boolean | UserCountOutputTypeCountProviderKeysArgs
+  promptPresets?: boolean | UserCountOutputTypeCountPromptPresetsArgs
 }
 
 /**
@@ -732,6 +843,13 @@ export type UserCountOutputTypeCountProviderKeysArgs<ExtArgs extends runtime.Typ
   where?: Prisma.UserProviderKeyWhereInput
 }
 
+/**
+ * UserCountOutputType without action
+ */
+export type UserCountOutputTypeCountPromptPresetsArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  where?: Prisma.UserPromptPresetWhereInput
+}
+
 
 export type UserSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
   id?: boolean
@@ -746,6 +864,7 @@ export type UserSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs = r
   sessions?: boolean | Prisma.User$sessionsArgs<ExtArgs>
   sessionGroups?: boolean | Prisma.User$sessionGroupsArgs<ExtArgs>
   providerKeys?: boolean | Prisma.User$providerKeysArgs<ExtArgs>
+  promptPresets?: boolean | Prisma.User$promptPresetsArgs<ExtArgs>
   _count?: boolean | Prisma.UserCountOutputTypeDefaultArgs<ExtArgs>
 }, ExtArgs["result"]["user"]>
 
@@ -768,6 +887,7 @@ export type UserInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = 
   sessions?: boolean | Prisma.User$sessionsArgs<ExtArgs>
   sessionGroups?: boolean | Prisma.User$sessionGroupsArgs<ExtArgs>
   providerKeys?: boolean | Prisma.User$providerKeysArgs<ExtArgs>
+  promptPresets?: boolean | Prisma.User$promptPresetsArgs<ExtArgs>
   _count?: boolean | Prisma.UserCountOutputTypeDefaultArgs<ExtArgs>
 }
 
@@ -777,6 +897,7 @@ export type $UserPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs =
     sessions: Prisma.$SessionPayload<ExtArgs>[]
     sessionGroups: Prisma.$SessionGroupPayload<ExtArgs>[]
     providerKeys: Prisma.$UserProviderKeyPayload<ExtArgs>[]
+    promptPresets: Prisma.$UserPromptPresetPayload<ExtArgs>[]
   }
   scalars: runtime.Types.Extensions.GetPayloadResult<{
     id: string
@@ -1134,6 +1255,7 @@ export interface Prisma__UserClient<T, Null = never, ExtArgs extends runtime.Typ
   sessions<T extends Prisma.User$sessionsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.User$sessionsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$SessionPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   sessionGroups<T extends Prisma.User$sessionGroupsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.User$sessionGroupsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$SessionGroupPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   providerKeys<T extends Prisma.User$providerKeysArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.User$providerKeysArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$UserProviderKeyPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
+  promptPresets<T extends Prisma.User$promptPresetsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.User$promptPresetsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$UserPromptPresetPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   /**
    * Attaches callbacks for the resolution and/or rejection of the Promise.
    * @param onfulfilled The callback to execute when the Promise is resolved.
@@ -1589,6 +1711,30 @@ export type User$providerKeysArgs<ExtArgs extends runtime.Types.Extensions.Inter
   take?: number
   skip?: number
   distinct?: Prisma.UserProviderKeyScalarFieldEnum | Prisma.UserProviderKeyScalarFieldEnum[]
+}
+
+/**
+ * User.promptPresets
+ */
+export type User$promptPresetsArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  /**
+   * Select specific fields to fetch from the UserPromptPreset
+   */
+  select?: Prisma.UserPromptPresetSelect<ExtArgs> | null
+  /**
+   * Omit specific fields from the UserPromptPreset
+   */
+  omit?: Prisma.UserPromptPresetOmit<ExtArgs> | null
+  /**
+   * Choose, which related nodes to fetch as well
+   */
+  include?: Prisma.UserPromptPresetInclude<ExtArgs> | null
+  where?: Prisma.UserPromptPresetWhereInput
+  orderBy?: Prisma.UserPromptPresetOrderByWithRelationInput | Prisma.UserPromptPresetOrderByWithRelationInput[]
+  cursor?: Prisma.UserPromptPresetWhereUniqueInput
+  take?: number
+  skip?: number
+  distinct?: Prisma.UserPromptPresetScalarFieldEnum | Prisma.UserPromptPresetScalarFieldEnum[]
 }
 
 /**

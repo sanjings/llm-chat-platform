@@ -81,6 +81,79 @@ test('成功后从列表尾部补回服务端 id，不丢弃本地更早的消�
   assert.equal(merged[2].sessionId, 's1');
 });
 
+type TestRewriteMessage = {
+  id?: number;
+  role: string;
+  content: string;
+  sessionId?: string;
+  localId?: string;
+  requestId?: string;
+  modelId?: string | null;
+};
+
+test('补回服务端消息 ID 时保留或采用 modelId，不丢失本地占位气泡的模型标识', () => {
+  const local: TestRewriteMessage[] = [
+    { id: 10, role: 'user', content: '旧问题', modelId: null },
+    { id: 11, role: 'assistant', content: '旧回答', modelId: 'qwen3.7-plus' },
+    { role: 'user', content: '新问题' },
+    { role: 'assistant', content: '新回答', localId: 'a-new', requestId: 'r-new', modelId: 'deepseek-v4-pro' }
+  ];
+  const server: TestRewriteMessage[] = [
+    { id: 10, role: 'user', content: '旧问题' },
+    { id: 11, role: 'assistant', content: '旧回答', modelId: 'qwen3.7-plus' },
+    { id: 12, role: 'user', content: '新问题' },
+    { id: 20, role: 'assistant', content: '新回答', modelId: null }
+  ];
+  const merged = assignPersistedMessageIds(local, server);
+  assert.equal(merged[1].modelId, 'qwen3.7-plus');
+  assert.equal(merged[1].id, 11);
+  assert.equal(merged[3].id, 20);
+  assert.equal(merged[3].modelId, 'deepseek-v4-pro');
+
+  const withServerModel: TestRewriteMessage[] = server.map((item, index) =>
+    index === 3 ? { ...item, modelId: 'deepseek-v4-pro' } : item
+  );
+  const merged2 = assignPersistedMessageIds(local, withServerModel);
+  assert.equal(merged2[3].modelId, 'deepseek-v4-pro');
+  assert.notEqual(merged2[1].modelId, 'deepseek-v4-pro');
+});
+
+test('同会话切模型时本地占位气泡写入新模型标识，不改写旧消息的 modelId；草稿回调使用 handleSessionCreated', () => {
+  const storeSource = readPortal('store/chat.ts');
+  const windowSource = readPortal('views/chat/components/Window/index.tsx');
+
+  assert.match(storeSource, /localId: assistantLocalId,\s*requestId,\s*\.\.\.\(modelId \? \{ modelId \} : \{\}\)/);
+  assert.match(
+    storeSource,
+    /role: 'assistant',\s*content: '',\s*localId: assistantLocalId,\s*requestId,\s*\.\.\.\(modelId \? \{ modelId \} : \{\}\)/
+  );
+  assert.match(
+    storeSource,
+    /content: failureMessage,\s*localId: assistantLocalId,\s*requestId,\s*\.\.\.\(modelId \? \{ modelId \} : \{\}\)/
+  );
+  assert.match(windowSource, /onSessionCreated=\{handleSessionCreated\}/);
+  const modelIdPlaceholders = storeSource.match(/modelId \? \{ modelId \}/g) || [];
+  assert.ok(modelIdPlaceholders.length >= 3);
+
+  const oldMessage: TestRewriteMessage = {
+    id: 11,
+    role: 'assistant',
+    content: '旧回答',
+    modelId: 'qwen3.7-plus'
+  };
+  const local: TestRewriteMessage[] = [
+    oldMessage,
+    { role: 'assistant', content: '', localId: 'new', requestId: 'r', modelId: 'deepseek-v4-pro' }
+  ];
+  const server: TestRewriteMessage[] = [
+    { id: 11, role: 'assistant', content: '旧回答', modelId: 'qwen3.7-plus' },
+    { id: 20, role: 'assistant', content: '新回答', modelId: 'deepseek-v4-pro' }
+  ];
+  const merged = assignPersistedMessageIds(local, server);
+  assert.equal(merged[0].modelId, 'qwen3.7-plus');
+  assert.equal(merged[1].modelId, 'deepseek-v4-pro');
+});
+
 test('请求会带上改写字段；失败时前端恢复快照，后端生成成功前不改历史', () => {
   const api = readPortal('services/api/chat.ts');
   const store = readPortal('store/chat.ts');

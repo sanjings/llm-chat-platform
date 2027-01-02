@@ -1,6 +1,53 @@
-.theme-switch {
+.theme-capsule {
+  display: inline-flex;
   flex-shrink: 0;
-  max-width: 100%;
+  align-items: center;
+  width: 88px;
+  height: 28px;
+  padding: 2px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+
+  &__btn {
+    display: grid;
+    flex: 1;
+    place-items: center;
+    height: 22px;
+    padding: 0;
+    margin: 0;
+    color: var(--text-tertiary);
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: 999px;
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease,
+      box-shadow 0.15s ease;
+
+    &:hover {
+      color: var(--app-text);
+    }
+
+    &--active,
+    &[aria-checked='true'] {
+      color: var(--vento-brand);
+      background: var(--surface-elevated);
+      box-shadow: var(--shadow-sm);
+    }
+  }
+
+  &__icon {
+    display: block;
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.65;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
 }
 
 .theme-switch-cards {

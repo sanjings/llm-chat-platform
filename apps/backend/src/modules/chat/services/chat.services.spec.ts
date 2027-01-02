@@ -1,13 +1,20 @@
-import { of, throwError } from 'rxjs';
+import { ConflictException } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { of, Subject, throwError } from 'rxjs';
 import { encryptSecret } from 'src/common/crypto/secret-box';
+import { SessionService } from 'src/modules/session/services/session.service';
+import { ChatDto } from '../dtos/chat.dto';
 import { quotaExhaustedMessage, QUOTA_EXHAUSTED_MESSAGE } from '../utils/quota-exhausted';
 import { ChatController } from '../controllers/chat.controller';
+import { ActiveStreamRegistry } from '../utils/active-stream-registry';
 import {
   ChatService,
   buildProviderChatBody,
   resolveContextBudget,
   resolveFrontendModel,
-  resolveModelMaxTokens
+  resolveModelMaxTokens,
+  resolveModelThinkingMode
 } from './chat.services';
 
 const ENV_KEYS = [
@@ -56,11 +63,12 @@ describe('chat model routing', () => {
       findUnique: jest.fn().mockResolvedValue(null)
     }
   };
-  const service = () => new ChatService({} as never, emptyProviderKeys as never, {} as never);
+  const service = () =>
+    new ChatService({} as never, emptyProviderKeys as never, {} as never, new ActiveStreamRegistry());
 
   it('lists the built-in catalog and default model when no override is set', async () => {
     clearLlmEnv();
-    const body = await new ChatController(service()).listModels({ sub: 'user-1' } as never);
+    const body = await new ChatController(service(), new ActiveStreamRegistry()).listModels({ sub: 'user-1' } as never);
     expect(body.defaultModelId).toBe('qwen3.7-plus');
     expect(body.models.map((item) => item.id)).toEqual(OFFICIAL_MODEL_IDS);
     expect(body.models.map((item) => item.provider)).toEqual([
@@ -70,6 +78,14 @@ describe('chat model routing', () => {
       'openai_compatible',
       'openai_compatible'
     ]);
+    expect(body.models.map((item) => item.thinkingMode)).toEqual([
+      'optional',
+      'optional',
+      'optional',
+      'optional',
+      'optional'
+    ]);
+    expect(body.models.every((item) => item.defaultThinking)).toBe(true);
   });
 
   it('enables only the provider whose key is configured', () => {
@@ -192,6 +208,103 @@ describe('chat model routing', () => {
     expect(plain).not.toHaveProperty('enable_thinking');
   });
 
+  it('resolves thinking mode from provider and model as the single source of truth', () => {
+    expect(resolveModelThinkingMode('dashscope', 'qwq-plus')).toBe('always');
+    expect(resolveModelThinkingMode('dashscope', 'QWQ-32B')).toBe('always');
+    expect(resolveModelThinkingMode('dashscope', 'qwen3.8-flash-thinking')).toBe('always');
+    expect(resolveModelThinkingMode('dashscope', 'qwen3.7-plus')).toBe('optional');
+    expect(resolveModelThinkingMode('dashscope', 'Qwen3.8-Max')).toBe('optional');
+    expect(resolveModelThinkingMode('dashscope', 'qwen-max')).toBe('unsupported');
+    expect(resolveModelThinkingMode('dashscope', 'qwen2.5-72b-instruct')).toBe('unsupported');
+    expect(resolveModelThinkingMode('openai_compatible', 'deepseek-reasoner')).toBe('always');
+    expect(resolveModelThinkingMode('openai_compatible', 'DeepSeek-Reasoner')).toBe('always');
+    expect(resolveModelThinkingMode('openai_compatible', 'deepseek-v4-pro')).toBe('optional');
+    expect(resolveModelThinkingMode('openai_compatible', 'gpt-4o-mini')).toBe('unsupported');
+  });
+
+  it('normalizes thinking parameters and max_tokens for always, optional, and unsupported models', () => {
+    clearLlmEnv();
+    const messages = [{ role: 'user', content: '你好' }];
+
+    // always: enableThinking=false 仍强制开启，按线路取推理档 max_tokens
+    expect(buildProviderChatBody('dashscope', 'qwq-plus', messages, false)).toEqual({
+      model: 'qwq-plus',
+      messages,
+      stream: true,
+      max_tokens: 16384,
+      temperature: 0.7,
+      enable_thinking: true
+    });
+    expect(buildProviderChatBody('openai_compatible', 'deepseek-reasoner', messages, false)).toEqual({
+      model: 'deepseek-reasoner',
+      messages,
+      stream: true,
+      max_tokens: 65536,
+      thinking: { type: 'enabled' }
+    });
+
+    // optional: 默认开启；显式关闭时传关闭字段并使用 8192
+    expect(buildProviderChatBody('dashscope', 'qwen3.7-plus', messages)).toMatchObject({
+      enable_thinking: true,
+      max_tokens: 16384
+    });
+    expect(buildProviderChatBody('dashscope', 'qwen3.7-plus', messages, false)).toEqual({
+      model: 'qwen3.7-plus',
+      messages,
+      stream: true,
+      max_tokens: 8192,
+      temperature: 0.7,
+      enable_thinking: false
+    });
+    expect(buildProviderChatBody('openai_compatible', 'deepseek-flash', messages, true)).toMatchObject({
+      thinking: { type: 'enabled' },
+      max_tokens: 65536
+    });
+    expect(buildProviderChatBody('openai_compatible', 'deepseek-flash', messages, false)).toEqual({
+      model: 'deepseek-flash',
+      messages,
+      stream: true,
+      max_tokens: 8192,
+      thinking: { type: 'disabled' }
+    });
+
+    // unsupported: 即使误传 true 也不发送思考字段
+    const unsupportedQwen = buildProviderChatBody('dashscope', 'qwen-max', messages, true);
+    expect(unsupportedQwen).toEqual({
+      model: 'qwen-max',
+      messages,
+      stream: true,
+      max_tokens: 8192,
+      temperature: 0.7
+    });
+    expect(unsupportedQwen).not.toHaveProperty('enable_thinking');
+    const unsupportedOther = buildProviderChatBody('openai_compatible', 'gpt-4o-mini', messages, true);
+    expect(unsupportedOther).toEqual({ model: 'gpt-4o-mini', messages, stream: true, max_tokens: 8192 });
+    expect(unsupportedOther).not.toHaveProperty('thinking');
+
+    // LLM_MAX_TOKENS 优先于思考档位默认值
+    process.env.LLM_MAX_TOKENS = '12345';
+    expect(buildProviderChatBody('openai_compatible', 'deepseek-flash', messages, false).max_tokens).toBe(12345);
+    expect(buildProviderChatBody('dashscope', 'qwq-plus', messages, true).max_tokens).toBe(12345);
+    expect(buildProviderChatBody('openai_compatible', 'gpt-4o-mini', messages, true).max_tokens).toBe(12345);
+  });
+
+  it('exposes thinkingMode and defaultThinking for overridden selectable models', () => {
+    clearLlmEnv();
+    process.env.LLM_DASHSCOPE_MODELS = 'qwq-plus,qwen3.7-plus,qwen-max';
+    process.env.LLM_DEEPSEEK_MODELS = 'deepseek-reasoner,deepseek-flash,gpt-4o-mini';
+
+    const models = service().listSelectableModels();
+    expect(models.map((item) => [item.id, item.thinkingMode, item.defaultThinking])).toEqual([
+      ['qwq-plus', 'always', true],
+      ['qwen3.7-plus', 'optional', true],
+      ['qwen-max', 'unsupported', false],
+      ['deepseek-reasoner', 'always', true],
+      ['deepseek-flash', 'optional', true],
+      ['gpt-4o-mini', 'unsupported', false]
+    ]);
+  });
+
   it('uses per-model default max tokens, including unknown custom models', () => {
     clearLlmEnv();
 
@@ -236,7 +349,7 @@ describe('chat model routing', () => {
     clearLlmEnv();
     process.env.LLM_PROVIDER = 'deepseek';
     process.env.LLM_DASHSCOPE_MODELS = 'qwen3.8-27b,qwen3.8-flash';
-    const body = await new ChatController(service()).listModels({ sub: 'user-1' } as never);
+    const body = await new ChatController(service(), new ActiveStreamRegistry()).listModels({ sub: 'user-1' } as never);
     expect(body.defaultModelId).toBe('deepseek-flash');
     expect(body.models.map((item) => item.id)).toEqual([
       'qwen3.8-27b',
@@ -253,7 +366,7 @@ describe('chat model routing', () => {
     process.env.LLM_DASHSCOPE_MODELS = ' qwen3.8-27b, qwen3.8-flash, qwen3.8-27b ,qwen3.8-max-0902 ';
     process.env.LLM_MODEL = 'qwen3.8-flash';
 
-    const body = await new ChatController(service()).listModels({ sub: 'user-1' } as never);
+    const body = await new ChatController(service(), new ActiveStreamRegistry()).listModels({ sub: 'user-1' } as never);
     expect(body.defaultModelId).toBe('qwen3.8-flash');
     expect(body.models.map((item) => item.id)).toEqual([
       'qwen3.8-27b',
@@ -306,12 +419,13 @@ describe('chat model routing', () => {
       ),
       existSession: jest.fn(async () => boundModelId !== null),
       createSession: jest.fn(async () => ({ id: 'created-session' })),
-      setSessionLlmModelIdIfNull: jest.fn(async () => undefined)
+      setSessionLlmModelIdIfNull: jest.fn(async () => undefined),
+      setSessionLlmModelId: jest.fn(async () => undefined)
     };
     const prisma = {
       message: {
         create: jest.fn(async ({ data }: { data: { sessionId: string; role: 'USER'; content: string } }) => ({
-          id: 'msg-1',
+          id: 101,
           sessionId: data.sessionId,
           role: data.role,
           content: data.content
@@ -322,8 +436,9 @@ describe('chat model routing', () => {
         findUnique: jest.fn().mockResolvedValue(null)
       }
     };
-    const chat = new ChatService(sessionService as never, prisma as never, http as never);
-    return { chat, http, sessionService, prisma };
+    const activeStreams = new ActiveStreamRegistry();
+    const chat = new ChatService(sessionService as never, prisma as never, http as never, activeStreams);
+    return { chat, http, sessionService, prisma, activeStreams };
   };
 
   type SentChatBody = {
@@ -531,8 +646,10 @@ describe('chat model routing', () => {
 
     expect(result.provider).toBe('dashscope');
     expect(result.sessionId).toBe('session-1');
+    expect(result.modelId).toBe('qwen3.7-plus');
     expect(sessionService.createSession).not.toHaveBeenCalled();
     expect(sessionService.setSessionLlmModelIdIfNull).not.toHaveBeenCalled();
+    expect(sessionService.setSessionLlmModelId).toHaveBeenCalledWith('session-1', 'user-1', 'qwen3.7-plus');
     expect(http.post).toHaveBeenCalledWith(
       'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
       expect.objectContaining({ model: 'qwen3.7-plus', stream: true }),
@@ -542,16 +659,55 @@ describe('chat model routing', () => {
     );
   });
 
-  it('still rejects a model switch on a session bound outside the current list', async () => {
+  it('switches a bound session model when the request explicitly passes a new model', async () => {
     clearLlmEnv();
     process.env.DASHSCOPE_API_KEY = 'dashscope-key';
-    process.env.LLM_DASHSCOPE_MODELS = 'qwen3.8-flash';
 
-    const { chat, http } = createStreamChat('qwen3.7-plus');
+    const { chat, http, sessionService, prisma } = createStreamChat('qwen3.7-plus');
+    const result = await chat.chatStream(
+      'user-1',
+      [{ role: 'user', content: '换个模型再问' }],
+      'session-1',
+      'qwen3.8-flash'
+    );
+
+    expect(result.modelId).toBe('qwen3.8-flash');
+    expect(result.provider).toBe('dashscope');
+    expect(result.sessionId).toBe('session-1');
+    expect(http.post.mock.calls[0][1]).toMatchObject({ model: 'qwen3.8-flash' });
+    expect(sessionService.setSessionLlmModelId).toHaveBeenCalledWith('session-1', 'user-1', 'qwen3.8-flash');
+    expect(prisma.message.create.mock.calls[0][0].data).not.toHaveProperty('modelId');
+  });
+
+  it('rejects a switch to a model whose provider key is missing without touching the bound model', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+
+    const { chat, http, sessionService, prisma } = createStreamChat('qwen3.7-plus');
     await expect(
-      chat.chatStream('user-1', [{ role: 'user', content: '再问一句' }], 'session-1', 'qwen3.8-flash')
-    ).rejects.toThrow('当前会话已绑定模型');
+      chat.chatStream('user-1', [{ role: 'user', content: '换到 DeepSeek' }], 'session-1', 'deepseek-v4-pro')
+    ).rejects.toThrow('未配置 DeepSeek API Key');
+
     expect(http.post).not.toHaveBeenCalled();
+    expect(prisma.message.create).not.toHaveBeenCalled();
+    expect(sessionService.setSessionLlmModelId).not.toHaveBeenCalled();
+    expect(sessionService.setSessionLlmModelIdIfNull).not.toHaveBeenCalled();
+  });
+
+  it('rejects a concurrent new stream when the session already has an active stream', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+
+    const { chat, http, sessionService, prisma, activeStreams } = createStreamChat('qwen3.7-plus');
+    activeStreams.set('session-1', { userId: 'user-1', cancel: jest.fn(async () => undefined) });
+
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '并发再问' }], 'session-1', 'qwen3.7-plus')
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(http.post).not.toHaveBeenCalled();
+    expect(prisma.message.create).not.toHaveBeenCalled();
+    expect(sessionService.setSessionLlmModelId).not.toHaveBeenCalled();
   });
 
   it('keeps routing a bound non-catalog qwen model after the override is removed', async () => {
@@ -593,9 +749,14 @@ describe('chat model routing', () => {
     expect(contents).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ role: 'USER', content: '你好' }),
-        expect.objectContaining({ role: 'ASSISTANT', content: quotaExhaustedMessage('platform') })
+        expect.objectContaining({
+          role: 'ASSISTANT',
+          content: quotaExhaustedMessage('platform'),
+          modelId: 'qwen3.8-flash'
+        })
       ])
     );
+    expect(contents.find((item: { role: string }) => item.role === 'USER')).not.toHaveProperty('modelId');
   });
 
   it('does not save a quota notice for a generic upstream 403', async () => {
@@ -633,7 +794,7 @@ describe('chat model routing', () => {
       existSession: jest.fn(async () => true),
       findSessionForChat: jest.fn(async () => ({ llmModelId: null }))
     };
-    const chat = new ChatService(sessionService as never, prisma as never, {} as never);
+    const chat = new ChatService(sessionService as never, prisma as never, {} as never, new ActiveStreamRegistry());
 
     await expect(chat.saveAssistantMsg('user-1', 'session-1', '', '只思考')).resolves.toEqual({ id: 22 });
     expect(prisma.message.create).toHaveBeenCalledWith({
@@ -644,6 +805,40 @@ describe('chat model routing', () => {
     await expect(chat.saveAssistantMsg('user-1', 'session-1', '   ', ' ')).resolves.toBeNull();
     expect(prisma.message.create).not.toHaveBeenCalled();
   });
+
+  it('persists Message.modelId on assistant messages only', async () => {
+    clearLlmEnv();
+    const prisma = {
+      session: { findUnique: jest.fn(async () => ({ id: 'session-1', userId: 'user-1' })) },
+      message: {
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: 22, ...data }))
+      }
+    };
+    const sessionService = {
+      existSession: jest.fn(async () => true),
+      findSessionForChat: jest.fn(async () => ({ llmModelId: 'qwen3.7-plus' }))
+    };
+    const chat = new ChatService(sessionService as never, prisma as never, {} as never, new ActiveStreamRegistry());
+
+    await expect(chat.saveAssistantMsg('user-1', 'session-1', '新的回答', '思考', 'deepseek-v4-pro')).resolves.toEqual({
+      id: 22
+    });
+    expect(prisma.message.create).toHaveBeenCalledWith({
+      data: {
+        sessionId: 'session-1',
+        role: 'ASSISTANT',
+        content: '新的回答',
+        reasoning: '思考',
+        modelId: 'deepseek-v4-pro'
+      }
+    });
+
+    prisma.message.create.mockClear();
+    await chat.sendMsg('user-1', 'user', '用户消息', 'session-1', {
+      modelId: 'deepseek-v4-pro'
+    });
+    expect(prisma.message.create.mock.calls[0][0].data).not.toHaveProperty('modelId');
+  });
 });
 
 describe('chat rewrite', () => {
@@ -653,13 +848,17 @@ describe('chat rewrite', () => {
       findSessionForChat: jest.fn(async () => session),
       existSession: jest.fn(async () => Boolean(session)),
       createSession: jest.fn(async () => ({ id: 'created-session' })),
-      setSessionLlmModelIdIfNull: jest.fn(async () => undefined)
+      setSessionLlmModelIdIfNull: jest.fn(async () => undefined),
+      setSessionLlmModelId: jest.fn(async () => undefined)
     };
     const tx = {
       message: {
         update: jest.fn(async () => ({})),
         deleteMany: jest.fn(async () => ({ count: 2 })),
         create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: 99, ...data }))
+      },
+      session: {
+        update: jest.fn(async () => ({}))
       }
     };
     const prisma = {
@@ -680,8 +879,9 @@ describe('chat rewrite', () => {
       },
       $transaction: jest.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx))
     };
-    const chat = new ChatService(sessionService as never, prisma as never, http as never);
-    return { chat, http, sessionService, prisma, tx };
+    const activeStreams = new ActiveStreamRegistry();
+    const chat = new ChatService(sessionService as never, prisma as never, http as never, activeStreams);
+    return { chat, http, sessionService, prisma, tx, activeStreams };
   };
 
   const userRow = { id: 12, sessionId: 'session-1', role: 'USER', content: '原问题' };
@@ -706,11 +906,13 @@ describe('chat rewrite', () => {
     );
 
     expect(result.sessionId).toBe('session-1');
+    expect(result.modelId).toBe('qwen3.8-flash');
     expect(result.rewrite).toEqual({
       type: 'edit',
       sessionId: 'session-1',
       userMessageId: 12,
-      content: '改写后的问题'
+      content: '改写后的问题',
+      modelId: 'qwen3.8-flash'
     });
     expect(prisma.message.create).not.toHaveBeenCalled();
     expect(sessionService.createSession).not.toHaveBeenCalled();
@@ -738,7 +940,8 @@ describe('chat rewrite', () => {
     expect(result.rewrite).toEqual({
       type: 'regenerate',
       sessionId: 'session-1',
-      assistantMessageId: 15
+      assistantMessageId: 15,
+      modelId: 'qwen3.8-flash'
     });
     expect(prisma.message.create).not.toHaveBeenCalled();
     expect(tx.message.deleteMany).not.toHaveBeenCalled();
@@ -777,7 +980,8 @@ describe('chat rewrite', () => {
     expect(result.rewrite).toEqual({
       type: 'regenerate',
       sessionId: 'session-1',
-      assistantMessageId: failedAssistant.id
+      assistantMessageId: failedAssistant.id,
+      modelId: 'qwen3.8-flash'
     });
     expect(prisma.message.create).not.toHaveBeenCalled();
     expect(tx.message.deleteMany).not.toHaveBeenCalled();
@@ -905,14 +1109,131 @@ describe('chat rewrite', () => {
     });
   });
 
-  it('still rejects a model switch during rewrite', async () => {
-    const { chat, http } = createRewriteChat({ llmModelId: 'qwen3.7-plus' });
+  it('allows a model switch during rewrite and commits it to the session atomically', async () => {
+    const { chat, http, prisma, tx, sessionService } = createRewriteChat({ llmModelId: 'qwen3.7-plus' });
+    prisma.message.findFirst.mockResolvedValue(userRow);
+
+    const result = await chat.chatStream(
+      'user-1',
+      [{ role: 'user', content: '改写后的问题' }],
+      'session-1',
+      'qwen3.8-flash',
+      undefined,
+      { editUserMessageId: 12 }
+    );
+
+    expect(http.post.mock.calls[0][1]).toMatchObject({ model: 'qwen3.8-flash' });
+    expect(result.modelId).toBe('qwen3.8-flash');
+    expect(result.rewrite).toEqual({
+      type: 'edit',
+      sessionId: 'session-1',
+      userMessageId: 12,
+      content: '改写后的问题',
+      modelId: 'qwen3.8-flash'
+    });
+    expect(sessionService.setSessionLlmModelId).not.toHaveBeenCalled();
+    expect(tx.session.update).not.toHaveBeenCalled();
+
+    await chat.commitRewrite('user-1', result.rewrite!, '新的回答', '思考');
+    expect(tx.message.create).toHaveBeenCalledWith({
+      data: {
+        sessionId: 'session-1',
+        role: 'ASSISTANT',
+        content: '新的回答',
+        reasoning: '思考',
+        modelId: 'qwen3.8-flash'
+      }
+    });
+    expect(tx.session.update).toHaveBeenCalledWith({
+      where: { id: 'session-1' },
+      data: { llmModelId: 'qwen3.8-flash' }
+    });
+  });
+
+  it('rejects a rewrite switch to an unavailable model without writing history or session', async () => {
+    const { chat, http, prisma, tx, sessionService } = createRewriteChat({ llmModelId: 'qwen3.7-plus' });
+    prisma.message.findFirst.mockResolvedValue(userRow);
+
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '改写' }], 'session-1', 'deepseek-v4-pro', undefined, {
+        editUserMessageId: 12
+      })
+    ).rejects.toThrow('未配置 DeepSeek API Key');
+
+    expect(http.post).not.toHaveBeenCalled();
+    expect(sessionService.setSessionLlmModelId).not.toHaveBeenCalled();
+    expect(tx.message.update).not.toHaveBeenCalled();
+    expect(tx.session.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects a concurrent rewrite stream for the same session', async () => {
+    const { chat, prisma, activeStreams } = createRewriteChat();
+    prisma.message.findFirst.mockResolvedValue(userRow);
+    activeStreams.set('session-1', { userId: 'user-1', cancel: jest.fn(async () => undefined) });
+
     await expect(
       chat.chatStream('user-1', [{ role: 'user', content: '改写' }], 'session-1', 'qwen3.8-flash', undefined, {
         editUserMessageId: 12
       })
-    ).rejects.toThrow('当前会话已绑定模型');
-    expect(http.post).not.toHaveBeenCalled();
+    ).rejects.toThrow('当前会话正在生成回复');
+  });
+
+  it('registers a placeholder while the async stream open is pending, rejects concurrent chatStream/updateModel, and releases on failure', async () => {
+    const { chat, http, prisma, activeStreams } = createRewriteChat();
+    const pending = new Subject<{ data: { on: () => void } }>();
+    http.post.mockReturnValue(pending.asObservable());
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+    const first = chat.chatStream('user-1', [{ role: 'user', content: '继续' }], 'session-1', 'qwen3.8-flash');
+    first.catch(() => undefined);
+    await flush();
+
+    expect(activeStreams.has('session-1')).toBe(true);
+    expect(activeStreams.get('session-1')?.userId).toBe('user-1');
+
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '并发普通' }], 'session-1', 'qwen3.8-flash')
+    ).rejects.toThrow('当前会话正在生成回复');
+
+    prisma.message.findFirst.mockResolvedValue(userRow);
+    await expect(
+      chat.chatStream('user-1', [{ role: 'user', content: '并发改写' }], 'session-1', 'qwen3.8-flash', undefined, {
+        regenerateAssistantMessageId: 15
+      })
+    ).rejects.toThrow('当前会话正在生成回复');
+
+    const sessionUpdate = new SessionService(
+      {
+        session: { findUnique: jest.fn(async () => ({ id: 'session-1', userId: 'user-1' })) },
+        userProviderKey: { findMany: jest.fn().mockResolvedValue([]) }
+      } as never,
+      activeStreams
+    );
+    await expect(sessionUpdate.updateModel('session-1', 'user-1', 'qwen3.8-flash')).rejects.toThrow(
+      '当前会话正在生成回复'
+    );
+
+    pending.error(new Error('upstream failed'));
+    await expect(first).rejects.toThrow('upstream failed');
+    expect(activeStreams.has('session-1')).toBe(false);
+  });
+});
+
+describe('ChatDto modelId 长度校验', () => {
+  const validateDto = (modelId: string) =>
+    validate(
+      plainToInstance(ChatDto, {
+        messages: [{ role: 'user', content: '你好' }],
+        modelId
+      })
+    );
+
+  it('accepts a 64-character modelId and rejects a 65-character one', async () => {
+    expect(await validateDto('a'.repeat(64))).toHaveLength(0);
+    const errors = await validateDto('a'.repeat(65));
+    expect(errors).toHaveLength(1);
+    expect(errors[0].property).toBe('modelId');
+    expect(Object.values(errors[0].constraints ?? {})).toContain('模型 ID 不能超过 64 个字符');
   });
 });
 
@@ -937,10 +1258,11 @@ describe('chat user provider keys', () => {
       createSession: jest.fn(async () => ({ id: 'created-session' })),
       setSessionLlmModelIdIfNull: jest.fn(async () => undefined)
     };
+    let nextMessageId = 100;
     const prisma = {
       message: {
         create: jest.fn(async ({ data }: { data: { sessionId: string; role: string; content: string } }) => ({
-          id: 'msg-1',
+          id: (nextMessageId += 1),
           sessionId: data.sessionId || 'created-session',
           role: data.role,
           content: data.content
@@ -951,8 +1273,9 @@ describe('chat user provider keys', () => {
         findUnique: jest.fn().mockResolvedValue(null)
       }
     };
-    const chat = new ChatService(sessionService as never, prisma as never, http as never);
-    return { chat, http, prisma };
+    const activeStreams = new ActiveStreamRegistry();
+    const chat = new ChatService(sessionService as never, prisma as never, http as never, activeStreams);
+    return { chat, http, prisma, activeStreams };
   };
 
   it('prefers a configured user key and falls back to the platform key after it is cleared', async () => {
@@ -1004,7 +1327,12 @@ describe('chat user provider keys', () => {
 
     await expect(
       chat.chatStream('user-1', [{ role: 'user', content: '你好' }], undefined, 'qwen3.8-flash')
-    ).rejects.toMatchObject({ sessionId: 'created-session', keySource: 'user' });
+    ).rejects.toMatchObject({
+      sessionId: 'created-session',
+      keySource: 'user',
+      userMessageId: 101,
+      assistantMessageId: 102
+    });
 
     const contents = prisma.message.create.mock.calls.map(
       (call: [{ data: { role: string; content: string } }]) => call[0].data
@@ -1017,5 +1345,26 @@ describe('chat user provider keys', () => {
     );
     expect(JSON.stringify(contents)).not.toContain('user-dashscope-key');
     expect(quotaExhaustedMessage('user')).toContain(QUOTA_EXHAUSTED_MESSAGE);
+  });
+
+  it('attaches the persisted user message id but no assistant id when opening a 429 stream fails', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'platform-dashscope-key';
+    const { chat, http, prisma } = createChat();
+    http.post.mockReturnValue(
+      throwError(() => ({
+        message: 'Request failed with status code 429',
+        response: { status: 429, data: { error: { message: 'Too Many Requests' } } }
+      }))
+    );
+
+    const error = await chat
+      .chatStream('user-1', [{ role: 'user', content: '你好' }], 'session-1', 'qwen3.8-flash')
+      .catch((err: unknown) => err);
+
+    expect(error).toMatchObject({ sessionId: 'created-session', userMessageId: 101 });
+    expect((error as { assistantMessageId?: number }).assistantMessageId).toBeUndefined();
+    const roles = prisma.message.create.mock.calls.map((call: [{ data: { role: string } }]) => call[0].data.role);
+    expect(roles).toEqual(['USER']);
   });
 });

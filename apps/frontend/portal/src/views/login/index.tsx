@@ -1,6 +1,6 @@
 import { requestAuthLogin, requestAuthRegisterLogin } from '@/services/swagger/auth';
 import { requestAuthConfig } from '@/services/api/auth';
-import { App as AntdApp, Button, Form, Input, Segmented, Space, Typography } from 'antd';
+import { App as AntdApp, Button, Form, Input, Segmented, Typography } from 'antd';
 import axios from 'axios';
 import { useEffect, useState } from 'react';
 import { LoginMode } from './constant';
@@ -47,8 +47,8 @@ export default function LoginPage() {
   return (
     <div className="auth-page" style={{ paddingInline: 15 }}>
       <div className="auth-card">
-        <Space wrap style={{ width: '100%', justifyContent: 'space-between' }}>
-          <Space size={8} align="center">
+        <div className="auth-card__header">
+          <div className="auth-card__brand">
             <img
               src={resolvedTheme === 'dark' ? '/vento-dark-64x64.png' : '/vento-light-64x64.png'}
               alt="Vento"
@@ -59,9 +59,9 @@ export default function LoginPage() {
             <Typography.Title level={3} style={{ margin: 0 }}>
               Vento
             </Typography.Title>
-          </Space>
+          </div>
           <ThemeSwitch />
-        </Space>
+        </div>
         {registrationEnabled && (
           <Segmented
             block

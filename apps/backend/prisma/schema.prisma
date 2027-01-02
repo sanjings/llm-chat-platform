@@ -17,7 +17,7 @@ model Session {
   userId      String
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   messages    Message[]
-  /** 本会话绑定的前端模型标识（如 qwen3.7-plus）；首条对话写入后不可切换 */
+  /** 本会话当前绑定的前端模型标识（如 qwen3.7-plus）；非流式期间可显式切换，后续新消息生效 */
   llmModelId  String?
   /** 会话置顶时间；非空表示已置顶，侧栏同组内置顶项按置顶时间倒序排列 */
   pinnedAt    DateTime?
@@ -52,6 +52,7 @@ model User {
   sessions       Session[]
   sessionGroups  SessionGroup[]
   providerKeys   UserProviderKey[]
+  promptPresets  UserPromptPreset[]
   createTime     DateTime  @default(now())
   updateTime     DateTime  @updatedAt
 }
@@ -70,6 +71,24 @@ model UserProviderKey {
 
   @@unique([userId, provider])
   @@index([userId])
+}
+
+/** 用户跨会话保存的个人系统提示词预设；应用到会话时写入 Session.systemPrompt 快照。 */
+model UserPromptPreset {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /** 预设名称，上限 20 字 */
+  name       String   @db.VarChar(20)
+  /** 预设提示词正文，上限 2000 字，使用 TEXT 存储 */
+  content    String   @db.Text
+  /** 排序序号 */
+  sortOrder  Int      @default(0)
+  createTime DateTime @default(now())
+  updateTime DateTime @updatedAt
+
+  @@index([userId, sortOrder])
+  @@unique([userId, name])
 }
 
 model SessionGroup {
@@ -99,6 +118,8 @@ model Message {
   content    String   @db.MediumText()
   /** 推理模型的思考过程。普通回复为空；下一轮请求只带 content，不带这段思考。 */
   reasoning  String?  @db.MediumText()
+  /** 实际生成该条助手消息的模型标识；用户消息与存量历史为 NULL */
+  modelId    String?  @db.VarChar(64)
   createTime DateTime @default(now())
 
   @@index([sessionId, createTime])

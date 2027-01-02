@@ -1,5 +1,14 @@
-import { CheckOutlined, CopyOutlined, ReloadOutlined, ShareAltOutlined, StopOutlined } from '@ant-design/icons';
-import { App as AntdApp, Button, Modal } from 'antd';
+import {
+  CheckOutlined,
+  CopyOutlined,
+  DownOutlined,
+  ReloadOutlined,
+  SettingOutlined,
+  ShareAltOutlined,
+  StopOutlined,
+  SwapOutlined
+} from '@ant-design/icons';
+import { App as AntdApp, Button, Dropdown, Modal, type MenuProps } from 'antd';
 import { memo, useEffect, useRef, useState } from 'react';
 import Markdown from '@/components/Markdown';
 import { useAppStore, selectResolvedTheme } from '@/store/app';
@@ -14,6 +23,9 @@ import {
   runRegenerateWithConfirm
 } from '@/utils/messageRewrite';
 import { isQuotaExhaustedNotice } from '@/utils/quotaExhausted';
+import type { ChatModelOption } from '@/services/api/chat';
+import { getAlternativeModels } from '@/utils/chatModels';
+import { getModelProviderLabel } from '@/utils/defaultModel';
 import './item.scss';
 
 const COPY_FEEDBACK_MS = 1600;
@@ -87,6 +99,12 @@ const MsgItem = ({
   msg,
   sessionId,
   modelId,
+  fallbackModelId,
+  models,
+  modelsLoaded = true,
+  thinkingEnabled,
+  onModelSwitched,
+  onGoSettings,
   systemPrompt,
   hasFollowing = false,
   onSessionCreated,
@@ -95,6 +113,12 @@ const MsgItem = ({
   msg: Message;
   sessionId: string | null;
   modelId?: string;
+  fallbackModelId?: string | null;
+  models?: ChatModelOption[];
+  modelsLoaded?: boolean;
+  thinkingEnabled?: boolean;
+  onModelSwitched?: (modelId: string) => void;
+  onGoSettings?: () => void;
   systemPrompt?: string | null;
   hasFollowing?: boolean;
   onSessionCreated?: (sessionId: string) => void;
@@ -115,6 +139,7 @@ const MsgItem = ({
   const [copied, setCopied] = useState(false);
   const [plainCopied, setPlainCopied] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [retryMenuOpen, setRetryMenuOpen] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
   const resolvedTheme = useAppStore(selectResolvedTheme);
   const { message: antdMessage } = AntdApp.useApp();
@@ -133,6 +158,13 @@ const MsgItem = ({
   const canRegenerate = !isUser && canRewrite && !generating && !isFailedMessage;
   const canCopyAssistant = !isUser && !generating && Boolean(msg.content?.trim());
   const isEditing = editing && !streaming && !generating;
+  const failedModelId = msg.modelId?.trim() || modelId?.trim() || '';
+  const modelList = models ?? [];
+  const anyAvailable = modelList.some((item) => item.available);
+  const otherAvail = getAlternativeModels(modelList, failedModelId);
+  const modelTag = !isUser && !generating ? msg.modelId?.trim() || fallbackModelId?.trim() || null : null;
+  const retryDisabled = busy || !anyAvailable;
+  const thinkingOption = typeof thinkingEnabled === 'boolean' ? { enableThinking: thinkingEnabled } : {};
 
   const startEdit = () => {
     setDraft(msg.content || '');
@@ -146,7 +178,8 @@ const MsgItem = ({
     try {
       await sendMessage(sessionId, draft, modelId, ResponseFormatType.MARKDOWN, {
         editUserMessageId: msg.id,
-        onSessionUpdated
+        onSessionUpdated,
+        ...thinkingOption
       });
     } finally {
       setBusy(false);
@@ -159,7 +192,8 @@ const MsgItem = ({
     try {
       await sendMessage(sessionId, '', modelId, ResponseFormatType.MARKDOWN, {
         regenerateAssistantMessageId: msg.id,
-        onSessionUpdated
+        onSessionUpdated,
+        ...thinkingOption
       });
     } finally {
       setBusy(false);
@@ -179,7 +213,9 @@ const MsgItem = ({
           {
             regenerateAssistantMessageId: msg.id,
             onSessionCreated,
-            onSessionUpdated
+            onSessionUpdated,
+            onModelSwitched,
+            ...thinkingOption
           },
           systemPrompt ?? undefined
         );
@@ -196,7 +232,9 @@ const MsgItem = ({
               requestId: msg.requestId
             },
             onSessionCreated,
-            onSessionUpdated
+            onSessionUpdated,
+            onModelSwitched,
+            ...thinkingOption
           },
           systemPrompt ?? undefined
         );
@@ -226,6 +264,69 @@ const MsgItem = ({
       }
     );
   };
+
+  const retryWithModel = async (targetModelId: string) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (sessionId && isPersistedMessageId(msg.id)) {
+        await sendMessage(
+          sessionId,
+          '',
+          targetModelId,
+          ResponseFormatType.MARKDOWN,
+          {
+            regenerateAssistantMessageId: msg.id,
+            onSessionCreated,
+            onSessionUpdated,
+            onModelSwitched,
+            ...thinkingOption
+          },
+          systemPrompt ?? undefined
+        );
+      } else {
+        await sendMessage(
+          sessionId,
+          '',
+          targetModelId,
+          ResponseFormatType.MARKDOWN,
+          {
+            retryFailedLocal: {
+              localId: msg.localId,
+              id: msg.id,
+              requestId: msg.requestId
+            },
+            onSessionCreated,
+            onSessionUpdated,
+            onModelSwitched,
+            ...thinkingOption
+          },
+          systemPrompt ?? undefined
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const retryMenuItems: MenuProps['items'] = [
+    {
+      type: 'group',
+      key: 'switch-retry-models',
+      label: '选择其他可用模型重试',
+      children: otherAvail.map((item) => ({
+        key: item.id,
+        label: (
+          <div className="pop-item-main">
+            <div className="pop-item-name">
+              <span>{item.id}</span>
+              <span className="pop-item-cap">{getModelProviderLabel(item.provider)}</span>
+            </div>
+          </div>
+        )
+      }))
+    }
+  ];
 
   const handleCopyAssistant = async () => {
     const content = msg.content?.trim();
@@ -332,7 +433,7 @@ const MsgItem = ({
   const className = [
     'message-item',
     isUser ? 'message-item--user' : 'message-item--assistant',
-    failureNotice ? 'message-item--failure' : '',
+    failureNotice || isFailedMessage ? 'message-item--failure' : '',
     isEditing ? 'message-item--editing' : '',
     generating ? 'message-item--generating' : ''
   ]
@@ -374,8 +475,8 @@ const MsgItem = ({
           <>
             {msg.role === 'assistant' ? (
               <>
-                {msg.reasoning ? <ReasoningBlock text={msg.reasoning} generating={generating} /> : null}
-                {msg.content ? <Markdown>{msg.content}</Markdown> : null}
+                {msg.reasoning?.trim() ? <ReasoningBlock text={msg.reasoning} generating={generating} /> : null}
+                {msg.content ? <Markdown streaming={generating}>{msg.content}</Markdown> : null}
                 {generating ? (
                   <div className="message-item__generating-bar">
                     <span className="message-item__status">正在生成…</span>
@@ -417,7 +518,7 @@ const MsgItem = ({
                 </button>
               </div>
             ) : null}
-            {!isUser && !generating && (canCopyAssistant || canRegenerate || isFailedMessage) ? (
+            {!isUser && !generating && (canCopyAssistant || canRegenerate || isFailedMessage || modelTag) ? (
               <div className="message-item__actions message-item__actions--assistant">
                 {canCopyAssistant ? (
                   <button
@@ -460,15 +561,59 @@ const MsgItem = ({
                   </button>
                 ) : null}
                 {isFailedMessage ? (
-                  <button
-                    type="button"
-                    className="message-item__action message-item__action--primary"
-                    aria-label="一键重试"
-                    disabled={busy}
-                    onClick={() => void retry()}>
-                    <ReloadOutlined />
-                    <span>一键重试</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="message-item__action message-item__action--primary"
+                      aria-label="一键重试"
+                      disabled={retryDisabled}
+                      onClick={() => void retry()}>
+                      <ReloadOutlined />
+                      <span>一键重试</span>
+                    </button>
+                    {otherAvail.length > 0 ? (
+                      <Dropdown
+                        trigger={['click']}
+                        placement="topLeft"
+                        open={retryMenuOpen}
+                        onOpenChange={setRetryMenuOpen}
+                        classNames={{ root: 'message-retry-dropdown' }}
+                        menu={{
+                          items: retryMenuItems,
+                          onClick: ({ key }) => {
+                            setRetryMenuOpen(false);
+                            void retryWithModel(key);
+                          }
+                        }}>
+                        <button
+                          type="button"
+                          className="message-item__action message-item__action--switch"
+                          aria-label="切换模型重试"
+                          aria-haspopup="menu"
+                          aria-expanded={retryMenuOpen}
+                          disabled={busy}
+                          onClick={(event) => event.stopPropagation()}>
+                          <SwapOutlined />
+                          <span>切换模型重试</span>
+                          <DownOutlined className="message-item__action-caret" />
+                        </button>
+                      </Dropdown>
+                    ) : modelsLoaded ? (
+                      <button
+                        type="button"
+                        className="message-item__action message-item__action--switch"
+                        aria-label="去设置配置 Key"
+                        onClick={() => onGoSettings?.()}>
+                        <SettingOutlined />
+                        <span>去设置配置 Key</span>
+                      </button>
+                    ) : null}
+                  </>
+                ) : null}
+                {modelTag ? (
+                  <span className="msg-model-tag" title="生成模型">
+                    {modelTag}
+                  </span>
                 ) : null}
               </div>
             ) : null}

@@ -1,4 +1,4 @@
-import { Button, Space, Typography } from 'antd';
+import { Button, Typography } from 'antd';
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import SessionBox from './components/Session';
@@ -77,18 +77,18 @@ export default function ChatPage() {
         <aside className="chat-page__panel" aria-hidden={collapsed}>
           <div className="chat-page__panel-inner">
             <div className="chat-page__panel-header">
-              <Space size={8} align="center">
+              <div className="chat-page__brand">
                 <img
+                  className="chat-page__brand-logo"
                   src={resolvedTheme === 'dark' ? '/vento-dark-64x64.png' : '/vento-light-64x64.png'}
                   alt="Vento"
                   width={24}
                   height={24}
-                  style={{ display: 'block' }}
                 />
-                <Typography.Title level={3} style={{ margin: 0, color: 'var(--app-text)' }}>
+                <Typography.Title level={3} className="chat-page__brand-name">
                   Vento
                 </Typography.Title>
-              </Space>
+              </div>
               <ThemeSwitch />
             </div>
             <div className="chat-page__panel-body">

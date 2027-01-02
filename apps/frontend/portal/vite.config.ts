@@ -88,7 +88,8 @@ export default ({ mode }: ConfigEnv): UserConfigExport => {
               if (/react|react-dom|react-router-dom/.test(pkgPath)) return 'react-vendor';
               // 高频通用工具库
               if (/zustand|axios|dayjs/.test(pkgPath)) return 'utils-vendor';
-              return 'common-vendor';
+              // 其余依赖（如按需懒加载的 mermaid）交给 Rolldown 自动分块，避免被打入首屏公共 chunk
+              return null;
             }
             // 其他依赖默认走 Rolldown 自动分块
             return null;

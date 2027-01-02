@@ -69,3 +69,68 @@ test('设置页、侧栏和登录页开关共用同一持久化偏好与解析�
     [ThemePreference.LIGHT, ThemePreference.DARK, ThemePreference.SYSTEM].join(',')
   );
 });
+
+const EMOJI_PATTERN = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+
+test('紧凑三图标主题胶囊具备 radiogroup/radio 语义、键盘方向键与悬停 Tooltip，零 emoji', () => {
+  const themeSwitchSource = readSource('components/ThemeSwitch/index.tsx');
+  const themeSwitchScss = readSource('components/ThemeSwitch/index.scss');
+
+  assert.match(themeSwitchSource, /role="radiogroup"/);
+  assert.match(themeSwitchSource, /aria-label="外观主题"/);
+  assert.match(themeSwitchSource, /role="radio"/);
+  assert.match(themeSwitchSource, /aria-checked=\{active\}/);
+  assert.match(themeSwitchSource, /aria-label=\{option\.label\}/);
+  assert.match(themeSwitchSource, /tabIndex=\{active \? 0 : -1\}/);
+  assert.match(themeSwitchSource, /ArrowRight/);
+  assert.match(themeSwitchSource, /ArrowLeft/);
+  assert.match(themeSwitchSource, /ArrowDown/);
+  assert.match(themeSwitchSource, /ArrowUp/);
+  assert.match(themeSwitchSource, /Tooltip/);
+  assert.match(themeSwitchSource, /viewBox="0 0 24 24"/);
+  assert.match(themeSwitchSource, /theme === 'light'/);
+  assert.match(themeSwitchSource, /theme === 'dark'/);
+  assert.match(themeSwitchSource, /M8 21h8M12 17v4/);
+  assert.doesNotMatch(themeSwitchSource, EMOJI_PATTERN);
+  assert.doesNotMatch(themeSwitchSource, /Segmented/);
+
+  assert.match(themeSwitchScss, /\.theme-capsule/);
+  assert.match(themeSwitchScss, /width: 88px/);
+  assert.match(themeSwitchScss, /height: 28px/);
+  assert.match(themeSwitchScss, /stroke-width: 1\.65/);
+  assert.match(themeSwitchScss, /aria-checked='true'/);
+
+  // 设置中心三张主题预览卡（block 模式）保持不变
+  assert.match(themeSwitchSource, /theme-switch-cards/);
+  assert.match(themeSwitchSource, /THEME_PREFERENCE_OPTIONS\.map/);
+  assert.match(themeSwitchSource, /theme-switch-card__preview/);
+});
+
+test('侧栏顶栏与登录页顶栏复用紧凑胶囊，单行两端对齐且零 emoji', () => {
+  const chatSource = readSource('views/chat/index.tsx');
+  const chatScss = readSource('views/chat/index.scss');
+  const loginSource = readSource('views/login/index.tsx');
+  const loginScss = readSource('views/login/index.scss');
+  const settingsSource = readSource('views/settings/index.tsx');
+
+  assert.match(chatSource, /className="chat-page__panel-header"/);
+  assert.match(chatSource, /className="chat-page__brand"/);
+  assert.match(chatSource, /<ThemeSwitch \/>/);
+  assert.doesNotMatch(chatSource, /<ThemeSwitch block/);
+  assert.doesNotMatch(chatSource, EMOJI_PATTERN);
+
+  const panelHeaderBlock = chatScss.match(/&__panel-header \{[^}]*\}/);
+  assert.ok(panelHeaderBlock, '应存在 chat-page__panel-header 样式');
+  assert.match(panelHeaderBlock[0], /justify-content: space-between/);
+  assert.match(panelHeaderBlock[0], /align-items: center/);
+  assert.doesNotMatch(panelHeaderBlock[0], /flex-direction: column/);
+  assert.match(chatScss, /&__brand-name[\s\S]*?font-size: 17px/);
+
+  assert.match(loginSource, /className="auth-card__header"/);
+  assert.match(loginSource, /<ThemeSwitch \/>/);
+  assert.doesNotMatch(loginSource, /<ThemeSwitch block/);
+  assert.doesNotMatch(loginSource, EMOJI_PATTERN);
+  assert.match(loginScss, /&__header[\s\S]*?justify-content: space-between/);
+
+  assert.match(settingsSource, /<ThemeSwitch block \/>/);
+});

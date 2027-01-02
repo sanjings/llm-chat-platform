@@ -54,6 +54,7 @@ export const ModelName = {
   Session: 'Session',
   User: 'User',
   UserProviderKey: 'UserProviderKey',
+  UserPromptPreset: 'UserPromptPreset',
   SessionGroup: 'SessionGroup',
   Message: 'Message'
 } as const
@@ -116,6 +117,19 @@ export const UserProviderKeyScalarFieldEnum = {
 export type UserProviderKeyScalarFieldEnum = (typeof UserProviderKeyScalarFieldEnum)[keyof typeof UserProviderKeyScalarFieldEnum]
 
 
+export const UserPromptPresetScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  name: 'name',
+  content: 'content',
+  sortOrder: 'sortOrder',
+  createTime: 'createTime',
+  updateTime: 'updateTime'
+} as const
+
+export type UserPromptPresetScalarFieldEnum = (typeof UserPromptPresetScalarFieldEnum)[keyof typeof UserPromptPresetScalarFieldEnum]
+
+
 export const SessionGroupScalarFieldEnum = {
   id: 'id',
   userId: 'userId',
@@ -135,6 +149,7 @@ export const MessageScalarFieldEnum = {
   role: 'role',
   content: 'content',
   reasoning: 'reasoning',
+  modelId: 'modelId',
   createTime: 'createTime'
 } as const
 
@@ -192,6 +207,16 @@ export const UserProviderKeyOrderByRelevanceFieldEnum = {
 export type UserProviderKeyOrderByRelevanceFieldEnum = (typeof UserProviderKeyOrderByRelevanceFieldEnum)[keyof typeof UserProviderKeyOrderByRelevanceFieldEnum]
 
 
+export const UserPromptPresetOrderByRelevanceFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  name: 'name',
+  content: 'content'
+} as const
+
+export type UserPromptPresetOrderByRelevanceFieldEnum = (typeof UserPromptPresetOrderByRelevanceFieldEnum)[keyof typeof UserPromptPresetOrderByRelevanceFieldEnum]
+
+
 export const SessionGroupOrderByRelevanceFieldEnum = {
   id: 'id',
   userId: 'userId',
@@ -205,7 +230,8 @@ export type SessionGroupOrderByRelevanceFieldEnum = (typeof SessionGroupOrderByR
 export const MessageOrderByRelevanceFieldEnum = {
   sessionId: 'sessionId',
   content: 'content',
-  reasoning: 'reasoning'
+  reasoning: 'reasoning',
+  modelId: 'modelId'
 } as const
 
 export type MessageOrderByRelevanceFieldEnum = (typeof MessageOrderByRelevanceFieldEnum)[keyof typeof MessageOrderByRelevanceFieldEnum]

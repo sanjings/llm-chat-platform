@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -43,13 +44,23 @@ export class ChatDto {
 
   /**
    * 多模型：传模型名或线路标识；命中当前部署的可选列表、正式目录、旧别名，或 qwen* / deepseek* 前缀则决定线路。
-   * 已有 sessionId 且会话已绑定 llmModelId 时以库为准；若再传且与绑定不一致则 400。
-   * 绑定模型即使已不在可选列表中，后续消息仍使用该模型。
+   * 显式传入时优先于会话当前绑定模型（reqModel || boundModelId || undefined）；流式进行中拒绝并发新流。
+   * 未传时沿用会话绑定模型；绑定模型即使已不在可选列表中，后续消息仍使用该模型。
    */
   @ApiPropertyOptional({ example: 'qwen3.7-plus' })
   @IsOptional()
   @IsString()
+  @MaxLength(64, { message: '模型 ID 不能超过 64 个字符' })
   modelId?: string;
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      '是否开启深度思考。仅对 thinkingMode 为 optional 的模型生效；always 忽略 false 固定开启，unsupported 忽略且不发送思考字段'
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'enableThinking 须为布尔值' })
+  enableThinking?: boolean;
 
   @ApiPropertyOptional({ enum: RESPONSE_FORMAT_WIRE, example: 'markdown' })
   @IsOptional()
@@ -107,6 +118,15 @@ export class ChatModelOptionDto {
 
   @ApiPropertyOptional({ nullable: true, example: '未配置 DeepSeek API Key，DeepSeek 模型不可选' })
   unavailableReason: string | null;
+
+  @ApiProperty({
+    enum: ['optional', 'always', 'unsupported'],
+    description: '深度思考能力档位，与后端上游参数规范化同源'
+  })
+  thinkingMode: 'optional' | 'always' | 'unsupported';
+
+  @ApiProperty({ description: '未显式传 enableThinking 时该模型的默认思考状态' })
+  defaultThinking: boolean;
 }
 
 export class ChatModelListDto {

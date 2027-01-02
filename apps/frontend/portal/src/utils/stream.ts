@@ -30,6 +30,8 @@ export type ChatStreamErrorEvent = {
   message: string;
   /** 已落库的失败助手消息 ID；未保存或保存失败时不存在。 */
   assistantMessageId?: number;
+  /** 普通发送已落库的用户消息 ID；改写或未写入时不存在。 */
+  userMessageId?: number;
 };
 
 const CHAT_STREAM_ERROR_CODES: ChatStreamErrorCode[] = [
@@ -76,11 +78,13 @@ const asChatStreamError = (value: unknown): ChatStreamErrorEvent | null => {
   const message =
     typeof record.message === 'string' && record.message.trim() ? record.message.trim() : fallbackErrorMessage;
   const assistantMessageId = isPersistedMessageId(record.assistantMessageId) ? record.assistantMessageId : undefined;
+  const userMessageId = isPersistedMessageId(record.userMessageId) ? record.userMessageId : undefined;
   return {
     type: 'chat-error',
     code,
     message,
-    ...(assistantMessageId != null ? { assistantMessageId } : {})
+    ...(assistantMessageId != null ? { assistantMessageId } : {}),
+    ...(userMessageId != null ? { userMessageId } : {})
   };
 };
 
@@ -89,6 +93,7 @@ export class ChatStreamError extends Error {
   readonly code: ChatStreamErrorCode;
   readonly events: ChatStreamErrorEvent[];
   readonly assistantMessageId?: number;
+  readonly userMessageId?: number;
 
   constructor(events: ChatStreamErrorEvent[]) {
     const messages = Array.from(new Set(events.map((event) => event.message).filter(Boolean)));
@@ -96,6 +101,7 @@ export class ChatStreamError extends Error {
     this.name = 'ChatStreamError';
     this.code = events.find((event) => event.code === 'save_failed')?.code || events[0]?.code || 'upstream_error';
     this.assistantMessageId = events.find((event) => event.assistantMessageId != null)?.assistantMessageId;
+    this.userMessageId = events.find((event) => event.userMessageId != null)?.userMessageId;
     this.events = events;
   }
 }

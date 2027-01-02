@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
 import { SessionService, SESSION_SYSTEM_PROMPT_MAX_LENGTH } from 'src/modules/session/services/session.service';
@@ -21,114 +21,36 @@ import {
   type PreparedRewrite
 } from '../utils/chat-rewrite';
 import { Role } from 'src/constants/role.const';
+import { ActiveStreamRegistry } from '../utils/active-stream-registry';
+import {
+  defaultLlmProviderFromEnv,
+  missingKeyReason,
+  platformApiKeyFor,
+  resolveFrontendModel,
+  resolveSelectableCatalog,
+  type LlmProviderName,
+  type ResolvedLlm
+} from '../utils/model-catalog';
+
+export { resolveFrontendModel, resolveSelectableCatalog };
+export type { LlmProviderName, ResolvedLlm };
 
 /** 和前端约定一致的消息结构 */
 export type ChatStreamMessage = { role: string; content: string };
 type ResponseFormat = ResponseFormatWire | undefined;
-export type LlmProviderName = 'dashscope' | 'openai_compatible';
+export type ModelThinkingMode = 'optional' | 'always' | 'unsupported';
 
 export type SelectableChatModel = {
   id: string;
   provider: LlmProviderName;
   available: boolean;
   unavailableReason: string | null;
-};
-
-type ResolvedLlm = { provider: LlmProviderName; model: string };
-type CatalogModel = { id: string; provider: LlmProviderName; model: string };
-
-/**
- * 仓库内正式可选目录。未配置部署覆盖时，接口返回这份列表。
- * 通义取百炼当前推荐的文本模型（不含仅 Token Plan 的预览版）；
- * DeepSeek 取 2026-07-24 停用 deepseek-chat / deepseek-reasoner 之后的现用名。
- */
-const BUILTIN_DASHSCOPE_MODELS: CatalogModel[] = [
-  { id: 'qwen3.8-max', provider: 'dashscope', model: 'qwen3.8-max' },
-  { id: 'qwen3.7-plus', provider: 'dashscope', model: 'qwen3.7-plus' },
-  { id: 'qwen3.8-flash', provider: 'dashscope', model: 'qwen3.8-flash' }
-];
-
-const BUILTIN_DEEPSEEK_MODELS: CatalogModel[] = [
-  { id: 'deepseek-flash', provider: 'openai_compatible', model: 'deepseek-flash' },
-  { id: 'deepseek-v4-pro', provider: 'openai_compatible', model: 'deepseek-v4-pro' }
-];
-
-const SELECTABLE_MODELS: CatalogModel[] = [...BUILTIN_DASHSCOPE_MODELS, ...BUILTIN_DEEPSEEK_MODELS];
-
-/**
- * 某一厂商的可选列表覆盖。逗号分隔，空白项忽略，同名只保留第一次。
- * 未配置或解析后为空则返回 null，调用方继续用正式目录。
- * 名单里的 ID 可以不在正式目录中，线路由所在变量决定。
- */
-const catalogFromOverride = (raw: string | undefined, provider: LlmProviderName): CatalogModel[] | null => {
-  if (!raw?.trim()) return null;
-  const models: CatalogModel[] = [];
-  const seen = new Set<string>();
-  for (const part of raw.split(',')) {
-    const id = part.trim();
-    if (!id) continue;
-    const key = id.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    models.push({ id, provider, model: id });
-  }
-  return models.length ? models : null;
-};
-
-/** 当前部署的可选列表。只覆盖已配置的那一侧，另一侧保持正式目录。 */
-const resolveSelectableCatalog = (): CatalogModel[] => {
-  const dashscope = catalogFromOverride(process.env.LLM_DASHSCOPE_MODELS, 'dashscope') ?? BUILTIN_DASHSCOPE_MODELS;
-  const deepseek = catalogFromOverride(process.env.LLM_DEEPSEEK_MODELS, 'openai_compatible') ?? BUILTIN_DEEPSEEK_MODELS;
-  return [...dashscope, ...deepseek];
-};
-
-/** 旧会话或线路别名仍能路由；不出现在可选列表里 */
-const LEGACY_MODEL_MAP: Record<string, ResolvedLlm> = {
-  dashscope: { provider: 'dashscope', model: 'qwen3.7-plus' },
-  openai_compatible: { provider: 'openai_compatible', model: 'deepseek-flash' },
-  openai: { provider: 'openai_compatible', model: 'deepseek-flash' },
-  deepseek: { provider: 'openai_compatible', model: 'deepseek-flash' },
-  'qwen-max': { provider: 'dashscope', model: 'qwen-max' },
-  'qwen-plus': { provider: 'dashscope', model: 'qwen-plus' },
-  'qwen-turbo': { provider: 'dashscope', model: 'qwen-turbo' },
-  'qwen2.5-72b-instruct': { provider: 'dashscope', model: 'qwen2.5-72b-instruct' },
-  'qwen2.5-32b-instruct': { provider: 'dashscope', model: 'qwen2.5-32b-instruct' },
-  'deepseek-chat': { provider: 'openai_compatible', model: 'deepseek-flash' },
-  'deepseek-reasoner': { provider: 'openai_compatible', model: 'deepseek-flash' }
+  thinkingMode: ModelThinkingMode;
+  defaultThinking: boolean;
 };
 
 const DEFAULT_DASHSCOPE_MODEL = 'qwen3.7-plus';
 const DEFAULT_DEEPSEEK_MODEL = 'deepseek-flash';
-
-const missingKeyReason = (provider: LlmProviderName) =>
-  provider === 'dashscope'
-    ? '未配置通义 DashScope API Key，通义模型不可选'
-    : '未配置 DeepSeek API Key，DeepSeek 模型不可选';
-
-/**
- * 把请求或会话上的模型 ID 解析成线路和上游模型名。
- * catalog 是当前部署的可选列表。未命中时仍按正式目录和旧别名路由，
- * 已绑定的模型移出可选列表后可以继续对话。
- * 其余 ID：qwen* 走 dashscope，deepseek* 走 openai_compatible，再否则用 fallback 线路。
- */
-export const resolveFrontendModel = (
-  modelId: string | undefined,
-  fallback: ResolvedLlm,
-  catalog: readonly CatalogModel[] = SELECTABLE_MODELS
-): ResolvedLlm => {
-  const raw = modelId?.trim();
-  if (!raw) return fallback;
-  const key = raw.toLowerCase();
-  const fromCatalog = catalog.find((item) => item.id.toLowerCase() === key);
-  if (fromCatalog) return { provider: fromCatalog.provider, model: fromCatalog.model };
-  const builtin = SELECTABLE_MODELS.find((item) => item.id.toLowerCase() === key);
-  if (builtin) return { provider: builtin.provider, model: builtin.model };
-  const legacy = LEGACY_MODEL_MAP[key];
-  if (legacy) return legacy;
-  if (key.startsWith('qwen')) return { provider: 'dashscope', model: raw };
-  if (key.startsWith('deepseek')) return { provider: 'openai_compatible', model: raw };
-  return { provider: fallback.provider, model: raw };
-};
 
 const parsePositiveInt = (raw: string | undefined): number | null => {
   const text = raw?.trim();
@@ -136,6 +58,14 @@ const parsePositiveInt = (raw: string | undefined): number | null => {
   const value = Number(text);
   // 309 位全 9 会变成 Infinity；超过 MAX_SAFE_INTEGER 也会丢精度，都按非法值回退默认。
   return Number.isFinite(value) && Number.isSafeInteger(value) && value > 0 ? value : null;
+};
+
+const attachPersistedMessageIds = (error: unknown, ids: { userMessageId?: number; assistantMessageId?: number }) => {
+  if (!error || typeof error !== 'object') return error;
+  const target = error as { userMessageId?: number; assistantMessageId?: number };
+  if (ids.userMessageId != null) target.userMessageId = ids.userMessageId;
+  if (ids.assistantMessageId != null) target.assistantMessageId = ids.assistantMessageId;
+  return error;
 };
 
 /**
@@ -185,26 +115,55 @@ export const resolveContextBudget = (model: string): ContextBudget => {
 };
 
 /**
- * 支持推理的模型打开思考。
- * 通义 qwen3+：enable_thinking。DeepSeek：thinking.type。
- * max_tokens 按模型默认，未知模型也有保守兜底，避免长回答被 2048 截断。
+ * 第三方关闭思考契约的单一事实源：按线路与模型名决定思考能力档位。
+ * - always：纯推理模型，固定开启，忽略 enableThinking: false
+ * - optional：支持按需开关，默认开启
+ * - unsupported：不向第三方发送任何思考字段
+ */
+export const resolveModelThinkingMode = (provider: LlmProviderName, model: string): ModelThinkingMode => {
+  if (provider === 'dashscope') {
+    if (/(?:^qwq|-thinking$)/i.test(model)) return 'always';
+    if (/^qwen[3-9]/i.test(model)) return 'optional';
+    return 'unsupported';
+  }
+  if (/^deepseek-reasoner$/i.test(model)) return 'always';
+  if (/^deepseek/i.test(model)) return 'optional';
+  return 'unsupported';
+};
+
+/** 思考开启/关闭档位的 max_tokens 规范化；LLM_MAX_TOKENS 优先。 */
+const resolveThinkingMaxTokens = (provider: LlmProviderName, thinkingOn: boolean): number => {
+  const envOverride = parsePositiveInt(process.env.LLM_MAX_TOKENS);
+  if (envOverride !== null) return envOverride;
+  if (!thinkingOn) return 8192;
+  return provider === 'dashscope' ? 16384 : 65536;
+};
+
+/**
+ * 按模型思考档位构造上游请求体。
+ * - unsupported：禁止发送思考字段，max_tokens 8192
+ * - always：强制开启，忽略 enableThinking: false（DashScope 16384 / DeepSeek 65536）
+ * - optional：默认开启；关闭时显式传关闭字段（DashScope enable_thinking: false，DeepSeek thinking.type=disabled）且 max_tokens 8192
  */
 export const buildProviderChatBody = (
   provider: LlmProviderName,
   model: string,
-  messages: ChatStreamMessage[]
+  messages: ChatStreamMessage[],
+  enableThinking?: boolean
 ): Record<string, unknown> => {
+  const thinkingMode = resolveModelThinkingMode(provider, model);
+  const thinkingOn = thinkingMode === 'always' || (thinkingMode === 'optional' && enableThinking !== false);
   const body: Record<string, unknown> = {
     model,
     messages: messages.map((item) => ({ role: item.role, content: item.content })),
     stream: true,
-    max_tokens: resolveModelMaxTokens(model)
+    max_tokens: resolveThinkingMaxTokens(provider, thinkingOn)
   };
   if (provider === 'dashscope') {
     body.temperature = 0.7;
-    if (/^qwen[3-9]/.test(model)) body.enable_thinking = true;
-  } else if (model.startsWith('deepseek')) {
-    body.thinking = { type: 'enabled' };
+    if (thinkingMode !== 'unsupported') body.enable_thinking = thinkingOn;
+  } else if (thinkingMode !== 'unsupported') {
+    body.thinking = { type: thinkingOn ? 'enabled' : 'disabled' };
   }
   return body;
 };
@@ -221,16 +180,13 @@ export class ChatService {
   constructor(
     private readonly sessionService: SessionService,
     private readonly prisma: PrismaService,
-    private readonly http: HttpService
+    private readonly http: HttpService,
+    private readonly activeStreams: ActiveStreamRegistry
   ) {}
 
   /** 用环境变量决定默认线路（未传 modelId，或 modelId 未命中映射时） */
   private llmProvider(): LlmProviderName {
-    const p = (process.env.LLM_PROVIDER || 'dashscope').toLowerCase();
-    if (p === 'openai_compatible' || p === 'openai' || p === 'deepseek') {
-      return 'openai_compatible';
-    }
-    return 'dashscope';
+    return defaultLlmProviderFromEnv();
   }
 
   /**
@@ -262,16 +218,7 @@ export class ChatService {
    * 专有变量优先；LLM_API_KEY 只作为 LLM_PROVIDER 对应线路的兼容密钥，避免一把钥匙打到另一家。
    */
   private apiKeyFor(provider: LlmProviderName): string {
-    if (provider === 'dashscope') {
-      const dedicated = process.env.DASHSCOPE_API_KEY?.trim();
-      if (dedicated) return dedicated;
-      if (this.llmProvider() === 'dashscope') return process.env.LLM_API_KEY?.trim() || '';
-      return '';
-    }
-    const dedicated = process.env.DEEPSEEK_API_KEY?.trim();
-    if (dedicated) return dedicated;
-    if (this.llmProvider() === 'openai_compatible') return process.env.LLM_API_KEY?.trim() || '';
-    return '';
+    return platformApiKeyFor(provider, this.llmProvider());
   }
 
   private async userApiKeyFor(userId: string, provider: LlmProviderName): Promise<string> {
@@ -307,11 +254,14 @@ export class ChatService {
   listSelectableModels(): SelectableChatModel[] {
     return resolveSelectableCatalog().map((item) => {
       const available = Boolean(this.apiKeyFor(item.provider));
+      const thinkingMode = resolveModelThinkingMode(item.provider, item.model);
       return {
         id: item.id,
         provider: item.provider,
         available,
-        unavailableReason: available ? null : missingKeyReason(item.provider)
+        unavailableReason: available ? null : missingKeyReason(item.provider),
+        thinkingMode,
+        defaultThinking: thinkingMode !== 'unsupported'
       };
     });
   }
@@ -325,11 +275,14 @@ export class ChatService {
     const userProviders = new Set(rows.map((row) => row.provider));
     return resolveSelectableCatalog().map((item) => {
       const available = Boolean(this.apiKeyFor(item.provider)) || userProviders.has(item.provider);
+      const thinkingMode = resolveModelThinkingMode(item.provider, item.model);
       return {
         id: item.id,
         provider: item.provider,
         available,
-        unavailableReason: available ? null : missingKeyReason(item.provider)
+        unavailableReason: available ? null : missingKeyReason(item.provider),
+        thinkingMode,
+        defaultThinking: thinkingMode !== 'unsupported'
       };
     });
   }
@@ -386,7 +339,7 @@ export class ChatService {
     role: string,
     content: string,
     sessionId?: string,
-    opts?: { llmModelId?: string; reasoning?: string; systemPrompt?: string }
+    opts?: { llmModelId?: string; modelId?: string; reasoning?: string; systemPrompt?: string }
   ) {
     let realSessionId = sessionId?.trim() || undefined;
     if (!realSessionId || !(await this.sessionService.existSession(realSessionId, userId))) {
@@ -394,18 +347,18 @@ export class ChatService {
         ? await this.sessionService.createSession(userId, content, opts.llmModelId, opts.systemPrompt)
         : await this.sessionService.createSession(userId, content, opts?.llmModelId);
       realSessionId = newSession.id;
-    } else if (opts?.llmModelId?.trim()) {
-      await this.sessionService.setSessionLlmModelIdIfNull(realSessionId, userId, opts.llmModelId.trim());
     }
 
     const dbRole = lowerCaseToRole(role);
     const reasoning = opts?.reasoning?.trim();
+    const modelId = dbRole === Role.ASSISTANT ? opts?.modelId?.trim() : undefined;
     const msg = await this.prisma.message.create({
       data: {
         sessionId: realSessionId,
         role: dbRole,
         content,
-        ...(reasoning ? { reasoning } : {})
+        ...(reasoning ? { reasoning } : {}),
+        ...(modelId ? { modelId } : {})
       }
     });
     return { ...msg, role: roleToLowerCase(msg.role), sessionId: realSessionId };
@@ -424,7 +377,8 @@ export class ChatService {
     modelId?: string,
     responseFormat?: ResponseFormat,
     rewriteFields?: ChatRewriteFields,
-    systemPrompt?: string
+    systemPrompt?: string,
+    enableThinking?: boolean
   ) {
     const requestedSessionId = sessionId?.trim() || undefined;
     let effectiveSessionId = requestedSessionId;
@@ -441,79 +395,119 @@ export class ChatService {
         boundSystemPrompt = binding.systemPrompt?.trim() || null;
       }
     }
-
-    const systemPromptProvided = systemPrompt !== undefined;
-    const requestedSystemPrompt = systemPromptProvided ? systemPrompt?.trim() || '' : undefined;
-    if (requestedSystemPrompt && requestedSystemPrompt.length > SESSION_SYSTEM_PROMPT_MAX_LENGTH) {
-      throw new BadRequestException(`系统提示词不能超过 ${SESSION_SYSTEM_PROMPT_MAX_LENGTH} 字`);
+    if (effectiveSessionId && this.activeStreams.has(effectiveSessionId)) {
+      throw new ConflictException('当前会话正在生成回复，请先停止或等待完成');
     }
-    const effectiveSystemPrompt =
-      requestedSystemPrompt !== undefined ? requestedSystemPrompt || null : boundSystemPrompt;
-
-    const reqModel = modelId?.trim();
-    if (boundModelId && reqModel && reqModel.toLowerCase() !== boundModelId.toLowerCase()) {
-      throw new BadRequestException('当前会话已绑定模型，不可切换或与绑定不一致');
+    // 已有会话的异步开流窗口也登记占位，防止并发 chatStream / updateModel 在流正式建立前穿插。
+    const placeholderEntry = { userId, cancel: async () => undefined };
+    const placeholderSessionId = sessionFound ? effectiveSessionId : undefined;
+    if (placeholderSessionId) {
+      this.activeStreams.set(placeholderSessionId, placeholderEntry);
     }
+    const releasePlaceholder = () => {
+      if (!placeholderSessionId) return;
+      if (this.activeStreams.get(placeholderSessionId) === placeholderEntry) {
+        this.activeStreams.delete(placeholderSessionId);
+      }
+    };
 
-    const effectiveModelInput = boundModelId || reqModel || undefined;
-    const { provider, model } = this.resolveLlmFromRequest(effectiveModelInput);
-    const { key, source } = await this.resolveApiKeyFor(provider, userId);
-
-    const messagesForContext = effectiveSystemPrompt
-      ? [{ role: 'system', content: effectiveSystemPrompt }, ...messages]
-      : messages;
-    const normalizedMessages = this.normalizeContext(messagesForContext, resolveContextBudget(model), responseFormat);
-    const userContent = normalizedMessages[normalizedMessages.length - 1].content;
-    const persistModelId = boundModelId ? undefined : reqModel || model;
-
-    let rewriteIntent;
     try {
-      rewriteIntent = parseChatRewrite({
-        sessionId: requestedSessionId,
-        editUserMessageId: rewriteFields?.editUserMessageId,
-        regenerateAssistantMessageId: rewriteFields?.regenerateAssistantMessageId
-      });
-    } catch (error) {
-      if (error instanceof ChatRewriteError) {
-        throw new BadRequestException(error.message);
+      const systemPromptProvided = systemPrompt !== undefined;
+      const requestedSystemPrompt = systemPromptProvided ? systemPrompt?.trim() || '' : undefined;
+      if (requestedSystemPrompt && requestedSystemPrompt.length > SESSION_SYSTEM_PROMPT_MAX_LENGTH) {
+        throw new BadRequestException(`系统提示词不能超过 ${SESSION_SYSTEM_PROMPT_MAX_LENGTH} 字`);
       }
-      throw error;
-    }
+      const effectiveSystemPrompt =
+        requestedSystemPrompt !== undefined ? requestedSystemPrompt || null : boundSystemPrompt;
 
-    if (rewriteIntent) {
-      if (!sessionFound || !effectiveSessionId) {
-        throw new BadRequestException('会话不存在');
-      }
-      const rewrite = await this.prepareRewrite(rewriteIntent, userContent);
+      // 显式传入的模型优先于会话当前绑定模型；未传时沿用绑定模型。
+      const reqModel = modelId?.trim();
+      const effectiveModelInput = reqModel || boundModelId || undefined;
+      const { provider, model } = this.resolveLlmFromRequest(effectiveModelInput);
+      // 鉴权早于任何写库；新模型缺少可用密钥时直接 400，不篡改原会话绑定。
+      const { key, source } = await this.resolveApiKeyFor(provider, userId);
+
+      const messagesForContext = effectiveSystemPrompt
+        ? [{ role: 'system', content: effectiveSystemPrompt }, ...messages]
+        : messages;
+      const normalizedMessages = this.normalizeContext(messagesForContext, resolveContextBudget(model), responseFormat);
+      const userContent = normalizedMessages[normalizedMessages.length - 1].content;
+
+      let rewriteIntent;
       try {
-        const stream = await this.openProviderStream(provider, model, normalizedMessages, key);
-        return { stream, sessionId: effectiveSessionId, provider, keySource: source, rewrite };
+        rewriteIntent = parseChatRewrite({
+          sessionId: requestedSessionId,
+          editUserMessageId: rewriteFields?.editUserMessageId,
+          regenerateAssistantMessageId: rewriteFields?.regenerateAssistantMessageId
+        });
+      } catch (error) {
+        if (error instanceof ChatRewriteError) {
+          throw new BadRequestException(error.message);
+        }
+        throw error;
+      }
+
+      if (rewriteIntent) {
+        if (!sessionFound || !effectiveSessionId) {
+          throw new BadRequestException('会话不存在');
+        }
+        const prepared = await this.prepareRewrite(rewriteIntent, userContent);
+        const rewrite: PreparedRewrite = { ...prepared, modelId: model };
+        try {
+          const stream = await this.openProviderStream(provider, model, normalizedMessages, key, enableThinking);
+          return { stream, sessionId: effectiveSessionId, provider, keySource: source, rewrite, modelId: model };
+        } catch (error) {
+          const enriched = withKeySource(await attachUpstreamHttpBody(error), source);
+          // 生成失败时不改已有历史，也不写入额度提示，避免刷新后看起来像改写已成功。
+          throw withSessionId(enriched, effectiveSessionId);
+        }
+      }
+
+      const msg = await this.sendMsg(userId, 'user', userContent, effectiveSessionId, {
+        // 新会话直接带上有效模型；已有会话等上游流打开成功后再更新绑定。
+        llmModelId: sessionFound ? undefined : model,
+        systemPrompt: effectiveSystemPrompt ?? undefined
+      });
+
+      // 已有会话且请求显式提供系统提示词时，同步更新（含清空）。
+      if (systemPromptProvided && effectiveSessionId) {
+        await this.sessionService.updateSystemPrompt?.(effectiveSessionId, userId, requestedSystemPrompt ?? null);
+      }
+      const realSessionId = msg.sessionId;
+      try {
+        const stream = await this.openProviderStream(provider, model, normalizedMessages, key, enableThinking);
+        if (sessionFound && effectiveSessionId) {
+          await this.sessionService.setSessionLlmModelId(effectiveSessionId, userId, model);
+        }
+        return {
+          stream,
+          sessionId: realSessionId,
+          provider,
+          keySource: source,
+          modelId: model,
+          userMessageId: typeof msg.id === 'number' ? msg.id : undefined
+        };
       } catch (error) {
         const enriched = withKeySource(await attachUpstreamHttpBody(error), source);
-        // 生成失败时不改已有历史，也不写入额度提示，避免刷新后看起来像改写已成功。
-        throw withSessionId(enriched, effectiveSessionId);
+        let savedAssistantMessageId: number | undefined;
+        if (isQuotaExhausted(enriched)) {
+          const saved = await this.saveAssistantMsg(
+            userId,
+            realSessionId,
+            quotaExhaustedMessage(source),
+            undefined,
+            model
+          );
+          if (saved && typeof saved.id === 'number') savedAssistantMessageId = saved.id;
+        }
+        throw attachPersistedMessageIds(withSessionId(enriched, realSessionId), {
+          userMessageId: typeof msg.id === 'number' ? msg.id : undefined,
+          assistantMessageId: savedAssistantMessageId
+        });
       }
-    }
-
-    const msg = await this.sendMsg(userId, 'user', userContent, effectiveSessionId, {
-      llmModelId: persistModelId,
-      systemPrompt: effectiveSystemPrompt ?? undefined
-    });
-
-    // 已有会话且请求显式提供系统提示词时，同步更新（含清空）。
-    if (systemPromptProvided && effectiveSessionId) {
-      await this.sessionService.updateSystemPrompt?.(effectiveSessionId, userId, requestedSystemPrompt ?? null);
-    }
-    const realSessionId = msg.sessionId;
-    try {
-      const stream = await this.openProviderStream(provider, model, normalizedMessages, key);
-      return { stream, sessionId: realSessionId, provider, keySource: source };
     } catch (error) {
-      const enriched = withKeySource(await attachUpstreamHttpBody(error), source);
-      if (isQuotaExhausted(enriched)) {
-        await this.saveAssistantMsg(userId, realSessionId, quotaExhaustedMessage(source));
-      }
-      throw withSessionId(enriched, realSessionId);
+      releasePlaceholder();
+      throw error;
     }
   }
 
@@ -555,6 +549,7 @@ export class ChatService {
     if (!(await this.sessionService.existSession(rewrite.sessionId, userId))) {
       throw new BadRequestException('会话不存在');
     }
+    const modelId = rewrite.modelId?.trim() || undefined;
 
     await this.prisma.$transaction(async (tx) => {
       if (rewrite.type === 'edit') {
@@ -569,27 +564,35 @@ export class ChatService {
           sessionId: rewrite.sessionId,
           role: Role.ASSISTANT,
           content: text,
-          ...(thought ? { reasoning: thought } : {})
+          ...(thought ? { reasoning: thought } : {}),
+          ...(modelId ? { modelId } : {})
         }
       });
+      if (modelId) {
+        await tx.session.update({
+          where: { id: rewrite.sessionId },
+          data: { llmModelId: modelId }
+        });
+      }
     });
   }
 
   /**
    * 通义当前模型走 DashScope 的 OpenAI 兼容接口（北京旧域名仍可用）。
-   * 支持推理的通义和 DeepSeek 打开思考；思考在独立字段返回，正文仍是 content。
+   * 思考在独立字段返回，正文仍是 content；参数按模型思考档位规范化。
    */
   private async openProviderStream(
     provider: LlmProviderName,
     model: string,
     messages: ChatStreamMessage[],
-    key: string
+    key: string,
+    enableThinking?: boolean
   ) {
     const base =
       provider === 'dashscope'
         ? (process.env.DASHSCOPE_BASE_URL || 'https://dashscope.aliyuncs.com/compatible-mode/v1').replace(/\/$/, '')
         : (process.env.LLM_BASE_URL || 'https://api.deepseek.com/v1').replace(/\/$/, '');
-    const body = buildProviderChatBody(provider, model, messages);
+    const body = buildProviderChatBody(provider, model, messages, enableThinking);
 
     try {
       const res = await firstValueFrom(
@@ -612,19 +615,17 @@ export class ChatService {
     userId: string,
     sessionId: string,
     content: string,
-    reasoning?: string
+    reasoning?: string,
+    modelId?: string
   ): Promise<{ id: number } | null> {
     const text = content.trim();
     const thought = reasoning?.trim();
     // 有思考但没有正文时，思考也算已生成内容，要落库；两者都空才不写。
     if (!text && !thought) return null;
-    const saved = await this.sendMsg(
-      userId,
-      'assistant',
-      text,
-      sessionId,
-      thought ? { reasoning: thought } : undefined
-    );
+    const saved = await this.sendMsg(userId, 'assistant', text, sessionId, {
+      ...(thought ? { reasoning: thought } : {}),
+      ...(modelId?.trim() ? { modelId: modelId.trim() } : {})
+    });
     return { id: saved.id };
   }
 }

@@ -33,6 +33,11 @@ export type User = Prisma.UserModel
  */
 export type UserProviderKey = Prisma.UserProviderKeyModel
 /**
+ * Model UserPromptPreset
+ * * 用户跨会话保存的个人系统提示词预设；应用到会话时写入 Session.systemPrompt 快照。
+ */
+export type UserPromptPreset = Prisma.UserPromptPresetModel
+/**
  * Model SessionGroup
  * 
  */
