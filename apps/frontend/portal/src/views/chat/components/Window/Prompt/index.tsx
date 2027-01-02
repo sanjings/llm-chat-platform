@@ -1,6 +1,14 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type DragEvent } from 'react';
-import { App as AntdApp, Button, Input, Modal } from 'antd';
-import { ArrowUpOutlined, PaperClipOutlined, PauseOutlined } from '@ant-design/icons';
+import { App as AntdApp, Button, Input, Modal, Tooltip } from 'antd';
+import {
+  ArrowUpOutlined,
+  BulbOutlined,
+  CloseOutlined,
+  LockOutlined,
+  PaperClipOutlined,
+  PauseOutlined,
+  StarOutlined
+} from '@ant-design/icons';
 import './index.scss';
 import { DRAFT_SESSION_KEY, useChatStore } from '@/store/chat';
 import {
@@ -14,6 +22,7 @@ import {
   type AttachedFile
 } from '@/utils/fileContext';
 import { requestSessionUpdateSystemPrompt } from '@/services/api/session';
+import type { ThinkingControl } from '@/utils/chatModels';
 
 const SYSTEM_PROMPT_MAX_LENGTH = 2000;
 
@@ -49,12 +58,20 @@ export default function ChatInput({
   sessionId,
   onSend,
   modelPicker,
+  thinkingControl,
+  onThinkingToggle,
+  sendDisabled = false,
+  sendDisabledReason = '',
   systemPrompt,
   onSystemPromptChange
 }: {
   sessionId: string | null;
   onSend: (msg: string) => void;
   modelPicker?: ReactNode;
+  thinkingControl?: ThinkingControl;
+  onThinkingToggle?: () => void;
+  sendDisabled?: boolean;
+  sendDisabledReason?: string;
   systemPrompt?: string | null;
   onSystemPromptChange?: (value: string | null) => void;
 }) {
@@ -135,7 +152,7 @@ export default function ChatInput({
   };
 
   const send = () => {
-    if (replying) return;
+    if (replying || sendDisabled) return;
     const hasFiles = files.length > 0;
     if (!text.trim() && !hasFiles) return;
     let content = text.trim();
@@ -176,7 +193,21 @@ export default function ChatInput({
   const savedPrompt = (systemPrompt ?? '').trim();
   const presetName =
     SYSTEM_PROMPT_PRESETS.find((item) => item.text === savedPrompt)?.name || (savedPrompt ? '自定义' : '');
-  const spTagLabel = savedPrompt ? `✦ ${presetName}` : '✦ 系统提示词';
+  const spTagLabel = savedPrompt ? presetName : '系统提示词';
+  const thinkClass = thinkingControl
+    ? [
+        'think-pill',
+        thinkingControl.locked
+          ? 'locked'
+          : thinkingControl.disabled
+            ? 'unsupported'
+            : thinkingControl.pressed
+              ? 'on'
+              : ''
+      ]
+        .filter(Boolean)
+        .join(' ')
+    : '';
 
   const spOverLimit = spDraft.length > SYSTEM_PROMPT_MAX_LENGTH;
   const spNearLimit = spDraft.length >= Math.floor(SYSTEM_PROMPT_MAX_LENGTH * 0.9);
@@ -237,7 +268,7 @@ export default function ChatInput({
               </span>
               <span className="fs">{formatSize(file.size)}</span>
               <button type="button" className="x" aria-label={`移除 ${file.name}`} onClick={() => removeFile(index)}>
-                ✕
+                <CloseOutlined />
               </button>
             </span>
           ))}
@@ -258,6 +289,25 @@ export default function ChatInput({
       <div className="actions">
         <div className="actions-left">
           {modelPicker}
+          {thinkingControl ? (
+            <Tooltip title={thinkingControl.tooltip}>
+              <button
+                type="button"
+                className={thinkClass}
+                aria-label="深度思考"
+                aria-pressed={thinkingControl.pressed}
+                aria-disabled={thinkingControl.disabled || thinkingControl.locked}
+                onClick={() => {
+                  if (thinkingControl.disabled || thinkingControl.locked) return;
+                  onThinkingToggle?.();
+                }}>
+                <BulbOutlined />
+                <span className="think-full">深度思考</span>
+                <span className="think-short">思考</span>
+                {thinkingControl.locked ? <LockOutlined className="think-lock" /> : null}
+              </button>
+            </Tooltip>
+          ) : null}
           <input
             ref={fileInputRef}
             type="file"
@@ -285,9 +335,11 @@ export default function ChatInput({
           <button
             type="button"
             className={`sp-tag ${savedPrompt ? 'on' : ''}`}
+            aria-label={`系统提示词${savedPrompt ? `：${presetName}` : ''}`}
             onClick={() => setSpOpen(true)}
-            title={savedPrompt ? savedPrompt.slice(0, 60) : '系统提示词'}>
-            {spTagLabel}
+            title={savedPrompt ? `系统提示词：${savedPrompt.slice(0, 60)}` : '系统提示词'}>
+            <StarOutlined />
+            <span className="sp-label">{spTagLabel}</span>
           </button>
         </div>
         <div className="actions-right">
@@ -301,13 +353,19 @@ export default function ChatInput({
               onClick={() => stopSessionStream(sessionId)}
             />
           ) : (
-            <Button
-              type="primary"
-              shape="circle"
-              icon={<ArrowUpOutlined />}
-              onClick={send}
-              disabled={!text.trim() && files.length === 0}
-            />
+            <Tooltip title={sendDisabled ? sendDisabledReason : ''}>
+              <span className="send-btn-wrap" tabIndex={sendDisabled ? 0 : -1}>
+                <Button
+                  type="primary"
+                  shape="circle"
+                  icon={<ArrowUpOutlined />}
+                  aria-label="发送消息"
+                  aria-disabled={sendDisabled}
+                  onClick={send}
+                  disabled={sendDisabled || (!text.trim() && files.length === 0)}
+                />
+              </span>
+            </Tooltip>
           )}
         </div>
       </div>

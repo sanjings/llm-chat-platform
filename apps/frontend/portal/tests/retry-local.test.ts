@@ -133,7 +133,7 @@ test('仅输出思考没有正文就失败时仍显示一键重试，不显示�
   assert.match(actionBarCondition[1], /canRegenerate/);
   assert.match(actionBarCondition[1], /isFailedMessage/);
   assert.match(itemSource, /aria-label="一键重试"/);
-  assert.match(itemSource, /disabled=\{busy\}/);
+  assert.match(itemSource, /disabled=\{retryDisabled\}/);
 });
 
 test('仅思考无正文的失败轮重试只重发一次原问并剔除失败副本，不重复上下文', () => {

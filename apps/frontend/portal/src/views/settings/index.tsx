@@ -34,7 +34,12 @@ import {
 } from '@/utils/defaultModel';
 import { validateNickname } from '@/utils/nickname';
 import { validatePassword } from '@/utils/password';
-import { resolveSettingsReturnPath, SETTINGS_SECTIONS, type SettingsSectionKey } from './settingsNavigation';
+import {
+  resolveSettingsReturnPath,
+  resolveSettingsSection,
+  SETTINGS_SECTIONS,
+  type SettingsSectionKey
+} from './settingsNavigation';
 import './index.scss';
 
 const CONFIGURED_KEY_MASK = '••••••••••••';
@@ -99,7 +104,7 @@ export default function SettingsPage() {
   const narrowLayout = useNarrowLayout();
   const returnPath = resolveSettingsReturnPath(location.state);
   const { message } = AntdApp.useApp();
-  const [activeSection, setActiveSection] = useState<SettingsSectionKey>('general');
+  const [activeSection, setActiveSection] = useState<SettingsSectionKey>(() => resolveSettingsSection(location.state));
   const contentRef = useRef<HTMLDivElement>(null);
   const providerKeySectionRef = useRef<HTMLElement>(null);
 

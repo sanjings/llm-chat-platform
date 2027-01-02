@@ -37,6 +37,8 @@ export type Message = PartialKey<
   requestId?: string;
   /** 推理过程。有思考时和正文分开；普通消息没有该字段。 */
   reasoning?: string | null;
+  /** 生成该条助手回复的模型 ID；历史存量消息可能为空。 */
+  modelId?: string | null;
 };
 
 export const DRAFT_SESSION_KEY = '__draft__';
@@ -52,6 +54,8 @@ type SessionStreamState = {
 type SendMessageOptions = {
   onSessionCreated?: (sessionId: string) => void;
   onSessionUpdated?: () => void;
+  onModelSwitched?: (modelId: string) => void;
+  enableThinking?: boolean;
   editUserMessageId?: number;
   regenerateAssistantMessageId?: number;
   /** 本地未落库消息的一键重试：按原用户内容重发，并移除失败的用户副本与错误助手气泡 */
@@ -502,6 +506,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
           editUserMessageId,
           regenerateAssistantMessageId,
           systemPrompt,
+          ...(typeof options?.enableThinking === 'boolean' ? { enableThinking: options.enableThinking } : {}),
           // 响应头一到就登记后端会话 ID：停止按钮的协作取消要用。
           onSessionId: (createdId) => streamBackendSessionIds.set(sessionKey, createdId)
         });
@@ -569,6 +574,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
             };
           });
           controllers.delete(sessionKey);
+          if (modelId) options?.onModelSwitched?.(modelId);
           options?.onSessionCreated?.(createdSessionId);
         } else {
           set((state) => ({
@@ -582,6 +588,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
         if (persistedSessionId) {
           await syncPersistedIds(persistedSessionId);
         }
+        if (sessionId && modelId) options?.onModelSwitched?.(modelId);
         options?.onSessionUpdated?.();
       } catch (error) {
         if (rafIds.has(sessionKey)) {
@@ -782,6 +789,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
             };
           });
           controllers.delete(sessionKey);
+          if (modelId) options?.onModelSwitched?.(modelId);
           options?.onSessionCreated?.(createdSessionId);
           options?.onSessionUpdated?.();
         } else {

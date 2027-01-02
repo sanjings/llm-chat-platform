@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   createSettingsEntryState,
   resolveSettingsReturnPath,
+  resolveSettingsSection,
   SETTINGS_PATH
 } from '../src/views/settings/settingsNavigation.ts';
 
@@ -15,6 +16,14 @@ test('设置入口记录当前对话路由，返回时保留 sessionId', () => {
   assert.deepEqual(createSettingsEntryState('/chat/session-1'), { from: '/chat/session-1' });
   assert.equal(resolveSettingsReturnPath(createSettingsEntryState('/chat/session-1')), '/chat/session-1');
   assert.equal(resolveSettingsReturnPath(createSettingsEntryState('/chat')), '/chat');
+});
+
+test('从模型不可用入口进入设置时直达模型与密钥分区，非法分区回退通用', () => {
+  const state = createSettingsEntryState('/chat/session-1', 'models');
+  assert.deepEqual(state, { from: '/chat/session-1', section: 'models' });
+  assert.equal(resolveSettingsSection(state), 'models');
+  assert.equal(resolveSettingsSection(undefined), 'general');
+  assert.equal(resolveSettingsSection({ section: 'unknown' }), 'general');
 });
 
 test('刷新或直接访问后没有来源状态，返回新对话页而不是外部地址', () => {

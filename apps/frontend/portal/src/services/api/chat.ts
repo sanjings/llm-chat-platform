@@ -41,6 +41,9 @@ export type ChatModelOption = {
   provider: 'dashscope' | 'openai_compatible';
   available: boolean;
   unavailableReason?: string | null;
+  /** 服务端思考能力档位；仅当模型列表接口异常降级占位时可能缺省。 */
+  thinkingMode?: 'optional' | 'always' | 'unsupported';
+  defaultThinking?: boolean;
 };
 
 export type ChatModelList = {
@@ -64,6 +67,7 @@ export async function requestChat(
     editUserMessageId?: number;
     regenerateAssistantMessageId?: number;
     systemPrompt?: string;
+    enableThinking?: boolean;
   }
 ) {
   const token = safeParse(getCache('STORE_USER'))?.state?.token;
@@ -83,6 +87,7 @@ export async function requestChat(
       ...(options?.regenerateAssistantMessageId != null
         ? { regenerateAssistantMessageId: options.regenerateAssistantMessageId }
         : {}),
+      ...(typeof options?.enableThinking === 'boolean' ? { enableThinking: options.enableThinking } : {}),
       ...(options?.systemPrompt != null ? { systemPrompt: options.systemPrompt } : {})
     })
   });

@@ -43,11 +43,13 @@ test('设置页提供默认模型，列表来自当前部署的模型接口，�
 });
 
 test('新会话选择器以个人默认为准，临时改选不写回设置中的默认', () => {
-  const source = readSource('views/chat/components/Window/Model/index.tsx');
+  const source = readSource('views/chat/components/Window/index.tsx');
+  const modelSource = readSource('views/chat/components/Window/Model/index.tsx');
   assert.match(source, /requestUserDefaultModel/);
   assert.match(source, /requestChatModels/);
   assert.match(source, /resolveEffectiveModelId/);
-  assert.match(source, /pickedByUser/);
+  assert.match(source, /selectedBySession/);
   assert.doesNotMatch(source, /updateUserDefaultModel/);
-  assert.doesNotMatch(source, /Segmented/);
+  assert.doesNotMatch(modelSource, /updateUserDefaultModel/);
+  assert.doesNotMatch(modelSource, /Segmented/);
 });
