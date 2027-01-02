@@ -476,7 +476,7 @@ const MsgItem = ({
             {msg.role === 'assistant' ? (
               <>
                 {msg.reasoning?.trim() ? <ReasoningBlock text={msg.reasoning} generating={generating} /> : null}
-                {msg.content ? <Markdown>{msg.content}</Markdown> : null}
+                {msg.content ? <Markdown streaming={generating}>{msg.content}</Markdown> : null}
                 {generating ? (
                   <div className="message-item__generating-bar">
                     <span className="message-item__status">正在生成…</span>

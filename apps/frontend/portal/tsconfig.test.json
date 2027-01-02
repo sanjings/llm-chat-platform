@@ -25,6 +25,8 @@
     "src/utils/messageRewrite.ts",
     "src/utils/exportMarkdown.ts",
     "src/utils/codeBlock.ts",
+    "src/utils/mathPreprocess.ts",
+    "src/components/Markdown/katexSanitizeSchema.ts",
     "src/utils/fileContext.ts",
     "src/utils/plainText.ts",
     "src/utils/shareCard.ts"

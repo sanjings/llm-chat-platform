@@ -8,6 +8,7 @@ import {
   resolveMessagePageSize
 } from 'src/common/pagination/message-cursor.util';
 import { sessionSearchWhere } from '../utils/session-search';
+import { deriveSessionTitle } from '../utils/session-title';
 import { ActiveStreamRegistry } from 'src/modules/chat/utils/active-stream-registry';
 import { missingKeyReason, platformApiKeyFor, resolveSelectableCatalog } from 'src/modules/chat/utils/model-catalog';
 
@@ -111,7 +112,7 @@ export class SessionService {
   }
 
   async createSession(userId: string, firstMsg?: string, llmModelId?: string, systemPrompt?: string) {
-    const title = (firstMsg || '新对话').trim().slice(0, 20) || '新对话';
+    const title = deriveSessionTitle(firstMsg);
     const mid = llmModelId?.trim();
     const sp = systemPrompt?.trim();
     if (sp && sp.length > SESSION_SYSTEM_PROMPT_MAX_LENGTH) {

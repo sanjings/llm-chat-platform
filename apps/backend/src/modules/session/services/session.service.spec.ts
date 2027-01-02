@@ -204,6 +204,29 @@ describe('SessionService.batchDelete 批量删除与归属权校验', () => {
   });
 });
 
+describe('SessionService.createSession 首问标题清洗', () => {
+  it('纯文件首问剥离协议块生成「分析 <文件名>」，图文混合取正文首行', async () => {
+    const create = jest.fn().mockResolvedValue({ id: 's1', title: 'ok' });
+    const service = new SessionService({ session: { create } } as never, new ActiveStreamRegistry());
+
+    await service.createSession(
+      'user-1',
+      '<<<FILE name="server-error.log" size="10" lines="1">>>\nlog\n<<<END FILE>>>'
+    );
+    expect(create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ title: '分析 server-error.log' }) })
+    );
+
+    await service.createSession(
+      'user-1',
+      '帮我排查超时\n\n<<<FILE name="server-error.log" size="10" lines="1">>>\nlog\n<<<END FILE>>>'
+    );
+    expect(create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ title: '帮我排查超时' }) })
+    );
+  });
+});
+
 describe('SessionService.updateModel 会话内切换模型', () => {
   let findUnique: jest.Mock;
   let update: jest.Mock;
