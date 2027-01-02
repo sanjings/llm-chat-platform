@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type DragEvent } from 'react';
-import { App as AntdApp, Button, Input, Modal, Tooltip } from 'antd';
+import { App as AntdApp, Button, Modal, Tooltip } from 'antd';
 import {
   ArrowUpOutlined,
   BulbOutlined,
@@ -7,9 +7,16 @@ import {
   LockOutlined,
   PaperClipOutlined,
   PauseOutlined,
+  PlusOutlined,
   StarOutlined
 } from '@ant-design/icons';
 import './index.scss';
+import {
+  PromptPresetGrid,
+  PromptPresetInlineBar,
+  PromptPresetTextarea,
+  type PromptPresetInlineMode
+} from '@/components/PromptPresetLibrary';
 import { DRAFT_SESSION_KEY, useChatStore } from '@/store/chat';
 import {
   MAX_FILE_SIZE,
@@ -22,9 +29,21 @@ import {
   type AttachedFile
 } from '@/utils/fileContext';
 import { requestSessionUpdateSystemPrompt } from '@/services/api/session';
+import {
+  requestPromptPresetCreate,
+  requestPromptPresetDelete,
+  requestPromptPresetList,
+  requestPromptPresetUpdate,
+  type PromptPresetItem
+} from '@/services/api/promptPreset';
 import type { ThinkingControl } from '@/utils/chatModels';
-
-const SYSTEM_PROMPT_MAX_LENGTH = 2000;
+import {
+  describePromptContentCounter,
+  PROMPT_PRESET_LIMIT,
+  PROMPT_PRESET_LIMIT_ERROR,
+  validatePromptPresetContent,
+  validatePromptPresetName
+} from '@/utils/promptPresets';
 
 const SYSTEM_PROMPT_PRESETS: { key: string; name: string; description: string; text: string }[] = [
   { key: 'none', name: '无', description: '不附加指令', text: '' },
@@ -90,6 +109,15 @@ export default function ChatInput({
   const [spOpen, setSpOpen] = useState(false);
   const [spDraft, setSpDraft] = useState(systemPrompt ?? '');
   const [spSaving, setSpSaving] = useState(false);
+  const [myPresets, setMyPresets] = useState<PromptPresetItem[]>([]);
+  const [presetsLoading, setPresetsLoading] = useState(false);
+  const [presetsLoadError, setPresetsLoadError] = useState('');
+  const [spInlineMode, setSpInlineMode] = useState<PromptPresetInlineMode>(null);
+  const [spEditingId, setSpEditingId] = useState<string | null>(null);
+  const [spPresetName, setSpPresetName] = useState('');
+  const [spConfirmDeleteId, setSpConfirmDeleteId] = useState<string | null>(null);
+  const [spPresetSaving, setSpPresetSaving] = useState(false);
+  const [spPresetDeletingId, setSpPresetDeletingId] = useState<string | null>(null);
 
   const text = drafts[sessionKey] ?? '';
   const files = filesBySession[sessionKey] ?? [];
@@ -101,10 +129,6 @@ export default function ChatInput({
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [text, sessionKey]);
-
-  useLayoutEffect(() => {
-    if (spOpen) setSpDraft(systemPrompt ?? '');
-  }, [spOpen, systemPrompt]);
 
   const updateText = (value: string) => {
     setDrafts((prev) => ({ ...prev, [sessionKey]: value }));
@@ -209,9 +233,122 @@ export default function ChatInput({
         .join(' ')
     : '';
 
-  const spOverLimit = spDraft.length > SYSTEM_PROMPT_MAX_LENGTH;
-  const spNearLimit = spDraft.length >= Math.floor(SYSTEM_PROMPT_MAX_LENGTH * 0.9);
-  const spCountClass = spOverLimit ? 'e' : spNearLimit ? 'w' : '';
+  const spContentCounter = describePromptContentCounter(spDraft);
+  const spOverLimit = spContentCounter.over;
+  const isPresetFull = myPresets.length >= PROMPT_PRESET_LIMIT;
+  const confirmPreset = spConfirmDeleteId ? myPresets.find((item) => item.id === spConfirmDeleteId) || null : null;
+
+  const resetPresetEditor = () => {
+    setSpInlineMode(null);
+    setSpEditingId(null);
+    setSpPresetName('');
+  };
+
+  const reportPresetError = (err: unknown, fallback: string) => {
+    const alreadyToasted = Boolean(err && typeof err === 'object' && 'response' in err);
+    if (!alreadyToasted) {
+      message.error(err instanceof Error && err.message ? err.message : fallback);
+    }
+  };
+
+  const loadMyPresets = async () => {
+    setPresetsLoading(true);
+    setPresetsLoadError('');
+    try {
+      const list = await requestPromptPresetList();
+      setMyPresets(list);
+    } catch {
+      setPresetsLoadError('个人预设加载失败，请稍后重试');
+    } finally {
+      setPresetsLoading(false);
+    }
+  };
+
+  const openSystemPrompt = () => {
+    setSpDraft(systemPrompt ?? '');
+    resetPresetEditor();
+    setSpConfirmDeleteId(null);
+    setSpOpen(true);
+    void loadMyPresets();
+  };
+
+  const closeSystemPrompt = () => {
+    setSpOpen(false);
+    resetPresetEditor();
+    setSpConfirmDeleteId(null);
+  };
+
+  const handleSelectBuiltin = (value: string) => {
+    setSpDraft(value);
+    resetPresetEditor();
+    setSpConfirmDeleteId(null);
+  };
+
+  const handleSelectMyPreset = (preset: PromptPresetItem) => {
+    setSpDraft(preset.content);
+    resetPresetEditor();
+    setSpConfirmDeleteId(null);
+  };
+
+  const handleOpenCreatePreset = () => {
+    if (isPresetFull || spPresetSaving) return;
+    setSpInlineMode('create');
+    setSpEditingId(null);
+    setSpPresetName('');
+    setSpConfirmDeleteId(null);
+  };
+
+  const handleEditPreset = (preset: PromptPresetItem) => {
+    setSpInlineMode('edit');
+    setSpEditingId(preset.id);
+    setSpPresetName(preset.name);
+    setSpDraft(preset.content);
+    setSpConfirmDeleteId(null);
+  };
+
+  const handleSubmitPreset = async () => {
+    if (!spInlineMode || spPresetSaving) return;
+    const nameError = validatePromptPresetName(spPresetName, myPresets, spEditingId);
+    const contentError = validatePromptPresetContent(spDraft);
+    if (nameError || contentError) return;
+    if (spInlineMode === 'create' && isPresetFull) return;
+
+    const trimmedName = spPresetName.trim();
+    const trimmedContent = spDraft.trim();
+    setSpPresetSaving(true);
+    try {
+      if (spInlineMode === 'edit' && spEditingId) {
+        const updated = await requestPromptPresetUpdate(spEditingId, trimmedName, trimmedContent);
+        setMyPresets((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        message.success('预设已更新');
+      } else {
+        const created = await requestPromptPresetCreate(trimmedName, trimmedContent);
+        setMyPresets((prev) => [...prev, created]);
+        message.success('已存为我的预设');
+      }
+      resetPresetEditor();
+    } catch (err) {
+      reportPresetError(err, '预设保存失败');
+    } finally {
+      setSpPresetSaving(false);
+    }
+  };
+
+  const handleConfirmDeletePreset = async (preset: PromptPresetItem) => {
+    if (spPresetDeletingId) return;
+    setSpPresetDeletingId(preset.id);
+    try {
+      await requestPromptPresetDelete(preset.id);
+      setMyPresets((prev) => prev.filter((item) => item.id !== preset.id));
+      if (spEditingId === preset.id) resetPresetEditor();
+      setSpConfirmDeleteId(null);
+      message.success('已删除预设');
+    } catch (err) {
+      reportPresetError(err, '预设删除失败');
+    } finally {
+      setSpPresetDeletingId(null);
+    }
+  };
 
   const handleSaveSystemPrompt = async () => {
     const value = spDraft.trim() ? spDraft.trim() : null;
@@ -223,8 +360,8 @@ export default function ChatInput({
       } else {
         onSystemPromptChange?.(value);
       }
-      setSpOpen(false);
-    } catch (error) {
+      closeSystemPrompt();
+    } catch {
       message.error('保存系统提示词失败');
     } finally {
       setSpSaving(false);
@@ -240,8 +377,8 @@ export default function ChatInput({
       } else {
         onSystemPromptChange?.(null);
       }
-      setSpOpen(false);
-    } catch (error) {
+      closeSystemPrompt();
+    } catch {
       message.error('清除系统提示词失败');
     }
   };
@@ -336,7 +473,7 @@ export default function ChatInput({
             type="button"
             className={`sp-tag ${savedPrompt ? 'on' : ''}`}
             aria-label={`系统提示词${savedPrompt ? `：${presetName}` : ''}`}
-            onClick={() => setSpOpen(true)}
+            onClick={openSystemPrompt}
             title={savedPrompt ? `系统提示词：${savedPrompt.slice(0, 60)}` : '系统提示词'}>
             <StarOutlined />
             <span className="sp-label">{spTagLabel}</span>
@@ -370,46 +507,116 @@ export default function ChatInput({
         </div>
       </div>
 
-      <Modal open={spOpen} title="会话系统提示词" onCancel={() => setSpOpen(false)} footer={null} destroyOnHidden>
-        <div className="mb">
-          <div className="presets">
-            {SYSTEM_PROMPT_PRESETS.map((preset) => (
-              <button
-                key={preset.key}
-                type="button"
-                className={`pre ${spDraft === preset.text ? 'on' : ''}`}
-                onClick={() => setSpDraft(preset.text)}>
-                {preset.name}
-                <small>{preset.description}</small>
+      <Modal
+        open={spOpen}
+        title="会话系统提示词"
+        width={560}
+        onCancel={closeSystemPrompt}
+        footer={null}
+        destroyOnHidden>
+        <div className="prompt-modal-body">
+          <div>
+            <div className="preset-group-head">
+              <span className="preset-group-title">内置预设</span>
+            </div>
+            <div className="preset-grid">
+              {SYSTEM_PROMPT_PRESETS.map((preset) => (
+                <button
+                  key={preset.key}
+                  type="button"
+                  className={`preset-card preset-card--builtin${spDraft === preset.text ? ' active' : ''}`}
+                  onClick={() => handleSelectBuiltin(preset.text)}>
+                  <span className="preset-card-name">{preset.name}</span>
+                  <span className="preset-card-desc">{preset.description}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {presetsLoading && myPresets.length === 0 ? (
+            <div className="preset-status">正在加载我的预设…</div>
+          ) : presetsLoadError ? (
+            <div className="preset-load-error" role="alert">
+              <span>{presetsLoadError}</span>
+              <button type="button" className="preset-link-btn" onClick={() => void loadMyPresets()}>
+                重试
               </button>
-            ))}
-          </div>
-          <Input.TextArea
-            className="ta"
-            value={spDraft}
-            onChange={(e) => setSpDraft(e.target.value)}
-            autoSize={{ minRows: 4, maxRows: 8 }}
-          />
-          <div className="cnt">
-            <span>仅对当前会话生效，修改后从下一条消息起生效</span>
-            <b className={spCountClass}>
-              {spDraft.length.toLocaleString()} / {SYSTEM_PROMPT_MAX_LENGTH.toLocaleString()}
-            </b>
-          </div>
-          {spOverLimit ? (
-            <div style={{ color: 'var(--danger-color)', fontSize: 12 }}>超出 2,000 字上限，请精简后保存</div>
+            </div>
+          ) : myPresets.length > 0 ? (
+            <div>
+              <div className="preset-group-head">
+                <span className="preset-group-title">我的预设</span>
+                <span className={`preset-group-count${isPresetFull ? ' full' : ''}`}>
+                  {myPresets.length} / {PROMPT_PRESET_LIMIT}
+                </span>
+              </div>
+              <PromptPresetGrid
+                presets={myPresets}
+                activeContent={spDraft}
+                confirmPreset={confirmPreset}
+                deletingId={spPresetDeletingId}
+                onSelect={handleSelectMyPreset}
+                onEdit={handleEditPreset}
+                onDelete={(preset) => setSpConfirmDeleteId(preset.id)}
+                onCancelDelete={() => setSpConfirmDeleteId(null)}
+                onConfirmDelete={(preset) => void handleConfirmDeletePreset(preset)}
+              />
+            </div>
           ) : null}
-        </div>
-        <div className="mf">
-          {savedPrompt ? (
-            <Button type="text" danger onClick={handleClearSystemPrompt} style={{ marginRight: 'auto' }}>
-              清除
+
+          <div>
+            <div className="editor-head">
+              <span className="preset-group-title">当前会话指令</span>
+              <button
+                type="button"
+                className="save-preset-trigger"
+                disabled={isPresetFull || spPresetSaving}
+                onClick={handleOpenCreatePreset}>
+                <PlusOutlined />
+                <span>存为我的预设</span>
+              </button>
+            </div>
+            {isPresetFull ? (
+              <div className="field-err preset-limit-err" role="alert">
+                {PROMPT_PRESET_LIMIT_ERROR}
+              </div>
+            ) : null}
+            {spInlineMode ? (
+              <PromptPresetInlineBar
+                mode={spInlineMode}
+                name={spPresetName}
+                content={spDraft}
+                presets={myPresets}
+                editingId={spEditingId}
+                saving={spPresetSaving}
+                onNameChange={setSpPresetName}
+                onCancel={resetPresetEditor}
+                onSubmit={() => void handleSubmitPreset()}
+              />
+            ) : null}
+            <PromptPresetTextarea
+              value={spDraft}
+              onChange={setSpDraft}
+              placeholder="输入对当前会话生效的系统指令…"
+              hint="仅对当前会话生效，修改后从下一条消息起生效"
+            />
+          </div>
+
+          <div className="sp-modal-foot">
+            {savedPrompt ? (
+              <Button type="text" danger className="preset-clear-btn" onClick={() => void handleClearSystemPrompt()}>
+                清除
+              </Button>
+            ) : null}
+            <Button onClick={closeSystemPrompt}>取消</Button>
+            <Button
+              type="primary"
+              onClick={() => void handleSaveSystemPrompt()}
+              disabled={spOverLimit || spSaving}
+              loading={spSaving}>
+              保存
             </Button>
-          ) : null}
-          <Button onClick={() => setSpOpen(false)}>取消</Button>
-          <Button type="primary" onClick={handleSaveSystemPrompt} disabled={spOverLimit || spSaving} loading={spSaving}>
-            保存
-          </Button>
+          </div>
         </div>
       </Modal>
     </div>

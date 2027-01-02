@@ -11,6 +11,7 @@ import { App as AntdApp, Button, Form, Input, Modal, Typography, type FormInstan
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ThemeSwitch from '@/components/ThemeSwitch';
+import { PromptPresetManager } from '@/components/PromptPresetLibrary';
 import { useNarrowLayout } from '@/hooks/useNarrowLayout';
 import { requestLogoutAllDevices, updateCurrentUserPassword } from '@/services/api/auth';
 import { requestChatModels, type ChatModelOption } from '@/services/api/chat';
@@ -464,17 +465,30 @@ export default function SettingsPage() {
 
           <main className="settings-page__content" ref={contentRef}>
             {activeSection === 'general' ? (
-              <section className="settings-page__section" role="tabpanel" aria-label="通用">
-                <div className="settings-page__section-head">
-                  <Typography.Title level={5} className="settings-page__section-title">
-                    外观主题
-                  </Typography.Title>
-                  <Typography.Paragraph type="secondary" className="settings-page__description">
-                    选择界面主题；跟随系统会随设备外观自动切换。
-                  </Typography.Paragraph>
-                </div>
-                <ThemeSwitch block />
-              </section>
+              <>
+                <section className="settings-page__section" role="tabpanel" aria-label="通用">
+                  <div className="settings-page__section-head">
+                    <Typography.Title level={5} className="settings-page__section-title">
+                      外观主题
+                    </Typography.Title>
+                    <Typography.Paragraph type="secondary" className="settings-page__description">
+                      选择界面主题；跟随系统会随设备外观自动切换。
+                    </Typography.Paragraph>
+                  </div>
+                  <ThemeSwitch block />
+                </section>
+                <section className="settings-page__section" role="tabpanel" aria-label="个人预设">
+                  <div className="settings-page__section-head">
+                    <Typography.Title level={5} className="settings-page__section-title">
+                      个人预设
+                    </Typography.Title>
+                    <Typography.Paragraph type="secondary" className="settings-page__description">
+                      保存跨会话常用的系统提示词；应用到会话后会写入该会话的快照，之后修改或删除预设不影响已创建的会话。
+                    </Typography.Paragraph>
+                  </div>
+                  <PromptPresetManager />
+                </section>
+              </>
             ) : null}
 
             {activeSection === 'models' ? (
