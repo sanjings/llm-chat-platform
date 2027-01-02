@@ -2,6 +2,11 @@ import { isQuotaExhausted, QUOTA_EXHAUSTED_MESSAGE } from './quota-exhausted';
 
 export type AssistantStreamProvider = 'dashscope' | 'openai_compatible';
 
+export type AssistantUsage = {
+  promptTokens: number;
+  completionTokens: number;
+};
+
 export type AssistantSseState = {
   lineBuf: string;
   /** 助手正文。思考过程不写入这里。 */
@@ -11,6 +16,8 @@ export type AssistantSseState = {
   reasoningCursor: string;
   /** 上游在 HTTP 200 的 SSE data 里直接给出的 error 帧（如额度用尽），取第一条的可读信息。 */
   upstreamError?: string;
+  /** 末尾 usage 帧解析结果；缺失或非法时保持 undefined，落库为 NULL。 */
+  usage?: AssistantUsage;
 };
 
 export type AssistantSsePiece = {
@@ -23,6 +30,24 @@ export type AssistantSsePiece = {
 };
 
 const nonEmpty = (value: unknown) => (typeof value === 'string' && value ? value : '');
+
+const asSafeNonNegativeInt = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+
+/**
+ * 解析 SSE 末尾 usage（OpenAI 兼容格式）。prompt_tokens / completion_tokens
+ * 必须都是非负安全整数，且至少一项 > 0，否则忽略（不阻断流、不伪造 0 tok）。
+ */
+export const readAssistantSseUsage = (json: Record<string, unknown>): AssistantUsage | undefined => {
+  const usage = json.usage;
+  if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return undefined;
+  const record = usage as Record<string, unknown>;
+  const promptTokens = asSafeNonNegativeInt(record.prompt_tokens);
+  const completionTokens = asSafeNonNegativeInt(record.completion_tokens);
+  if (promptTokens === null || completionTokens === null) return undefined;
+  if (promptTokens === 0 && completionTokens === 0) return undefined;
+  return { promptTokens, completionTokens };
+};
 
 const asText = (value: unknown) => (typeof value === 'string' ? value : undefined);
 
@@ -167,6 +192,8 @@ export const accumulateAssistantFromSseChunk = (
       if (piece.contentFull !== undefined) state.content = piece.contentFull;
       else state.content += piece.contentDelta;
       appendReasoningPiece(state, piece);
+      const usage = readAssistantSseUsage(json);
+      if (usage) state.usage = usage;
     } catch {
       // 半行 JSON，忽略
     }

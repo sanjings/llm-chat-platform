@@ -1,6 +1,7 @@
 import { QUOTA_EXHAUSTED_MESSAGE } from './quota-exhausted';
 import {
   accumulateAssistantFromSseChunk,
+  readAssistantSseUsage,
   upstreamErrorMessageFromFrame,
   type AssistantSseState
 } from './assistant-sse';
@@ -183,5 +184,51 @@ describe('upstream data.error frames', () => {
 
     expect(state.upstreamError).toBe(QUOTA_EXHAUSTED_MESSAGE);
     expect(state.content).toBe('');
+  });
+});
+
+describe('assistant sse usage frame', () => {
+  it('parses valid usage and keeps the last usage frame parsed', () => {
+    const state = feed('openai_compatible', [
+      { choices: [{ delta: { content: '你好' } }] },
+      { choices: [], usage: { prompt_tokens: 10, completion_tokens: 0, total_tokens: 10 } },
+      { choices: [], usage: { prompt_tokens: 12, completion_tokens: 34, total_tokens: 46 } }
+    ]);
+
+    expect(state.content).toBe('你好');
+    expect(state.usage).toEqual({ promptTokens: 12, completionTokens: 34 });
+  });
+
+  it('accepts zero on one side as long as at least one count is positive', () => {
+    expect(readAssistantSseUsage({ usage: { prompt_tokens: 0, completion_tokens: 5 } })).toEqual({
+      promptTokens: 0,
+      completionTokens: 5
+    });
+    expect(readAssistantSseUsage({ usage: { prompt_tokens: 7, completion_tokens: 0 } })).toEqual({
+      promptTokens: 7,
+      completionTokens: 0
+    });
+  });
+
+  it('ignores invalid or zero usage without breaking the stream', () => {
+    expect(readAssistantSseUsage({})).toBeUndefined();
+    expect(readAssistantSseUsage({ usage: null })).toBeUndefined();
+    expect(readAssistantSseUsage({ usage: { prompt_tokens: 0, completion_tokens: 0 } })).toBeUndefined();
+    expect(readAssistantSseUsage({ usage: { prompt_tokens: -1, completion_tokens: 5 } })).toBeUndefined();
+    expect(readAssistantSseUsage({ usage: { prompt_tokens: 1.5, completion_tokens: 5 } })).toBeUndefined();
+    expect(readAssistantSseUsage({ usage: { prompt_tokens: '10', completion_tokens: 5 } })).toBeUndefined();
+    expect(
+      readAssistantSseUsage({
+        usage: { prompt_tokens: Number.MAX_SAFE_INTEGER + 1, completion_tokens: 5 }
+      })
+    ).toBeUndefined();
+    expect(readAssistantSseUsage({ usage: { prompt_tokens: 10 } })).toBeUndefined();
+
+    const state = feed('dashscope', [
+      { choices: [{ delta: { content: '回答' } }] },
+      { choices: [], usage: { prompt_tokens: -5, completion_tokens: 1 } }
+    ]);
+    expect(state.content).toBe('回答');
+    expect(state.usage).toBeUndefined();
   });
 });

@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, ConflictException, HttpException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { of, Subject, throwError } from 'rxjs';
@@ -10,7 +10,10 @@ import { ChatController } from '../controllers/chat.controller';
 import { ActiveStreamRegistry } from '../utils/active-stream-registry';
 import {
   ChatService,
+  buildCompressProviderBody,
+  buildContextSummarySystemMessage,
   buildProviderChatBody,
+  isStreamOptionsUnsupportedError,
   resolveContextBudget,
   resolveFrontendModel,
   resolveModelMaxTokens,
@@ -26,6 +29,7 @@ const ENV_KEYS = [
   'LLM_DASHSCOPE_MODELS',
   'LLM_DEEPSEEK_MODELS',
   'LLM_MAX_TOKENS',
+  'LLM_INCLUDE_USAGE',
   'LLM_CONTEXT_MAX_MESSAGES',
   'LLM_CONTEXT_MAX_CHARS'
 ] as const;
@@ -179,6 +183,7 @@ describe('chat model routing', () => {
       model: 'qwen3.7-plus',
       messages,
       stream: true,
+      stream_options: { include_usage: true },
       max_tokens: 16384,
       temperature: 0.7,
       enable_thinking: true
@@ -195,6 +200,7 @@ describe('chat model routing', () => {
       model: 'deepseek-v4-pro',
       messages,
       stream: true,
+      stream_options: { include_usage: true },
       max_tokens: 65536,
       thinking: { type: 'enabled' }
     });
@@ -203,7 +209,13 @@ describe('chat model routing', () => {
     });
 
     const plain = buildProviderChatBody('openai_compatible', 'gpt-4o-mini', messages);
-    expect(plain).toEqual({ model: 'gpt-4o-mini', messages, stream: true, max_tokens: 8192 });
+    expect(plain).toEqual({
+      model: 'gpt-4o-mini',
+      messages,
+      stream: true,
+      stream_options: { include_usage: true },
+      max_tokens: 8192
+    });
     expect(plain).not.toHaveProperty('thinking');
     expect(plain).not.toHaveProperty('enable_thinking');
   });
@@ -231,6 +243,7 @@ describe('chat model routing', () => {
       model: 'qwq-plus',
       messages,
       stream: true,
+      stream_options: { include_usage: true },
       max_tokens: 16384,
       temperature: 0.7,
       enable_thinking: true
@@ -239,6 +252,7 @@ describe('chat model routing', () => {
       model: 'deepseek-reasoner',
       messages,
       stream: true,
+      stream_options: { include_usage: true },
       max_tokens: 65536,
       thinking: { type: 'enabled' }
     });
@@ -252,6 +266,7 @@ describe('chat model routing', () => {
       model: 'qwen3.7-plus',
       messages,
       stream: true,
+      stream_options: { include_usage: true },
       max_tokens: 8192,
       temperature: 0.7,
       enable_thinking: false
@@ -264,6 +279,7 @@ describe('chat model routing', () => {
       model: 'deepseek-flash',
       messages,
       stream: true,
+      stream_options: { include_usage: true },
       max_tokens: 8192,
       thinking: { type: 'disabled' }
     });
@@ -274,12 +290,19 @@ describe('chat model routing', () => {
       model: 'qwen-max',
       messages,
       stream: true,
+      stream_options: { include_usage: true },
       max_tokens: 8192,
       temperature: 0.7
     });
     expect(unsupportedQwen).not.toHaveProperty('enable_thinking');
     const unsupportedOther = buildProviderChatBody('openai_compatible', 'gpt-4o-mini', messages, true);
-    expect(unsupportedOther).toEqual({ model: 'gpt-4o-mini', messages, stream: true, max_tokens: 8192 });
+    expect(unsupportedOther).toEqual({
+      model: 'gpt-4o-mini',
+      messages,
+      stream: true,
+      stream_options: { include_usage: true },
+      max_tokens: 8192
+    });
     expect(unsupportedOther).not.toHaveProperty('thinking');
 
     // LLM_MAX_TOKENS 优先于思考档位默认值
@@ -858,7 +881,8 @@ describe('chat rewrite', () => {
         create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: 99, ...data }))
       },
       session: {
-        update: jest.fn(async () => ({}))
+        update: jest.fn(async () => ({})),
+        updateMany: jest.fn(async () => ({ count: 0 }))
       }
     };
     const prisma = {
@@ -1366,5 +1390,652 @@ describe('chat user provider keys', () => {
     expect((error as { assistantMessageId?: number }).assistantMessageId).toBeUndefined();
     const roles = prisma.message.create.mock.calls.map((call: [{ data: { role: string } }]) => call[0].data.role);
     expect(roles).toEqual(['USER']);
+  });
+});
+
+describe('context summary assembly, compress and usage persistence', () => {
+  const saved = snapshotEnv();
+  afterEach(() => {
+    restoreEnv(saved);
+  });
+
+  const userRow = { id: 12, sessionId: 'session-1', role: 'USER', content: '原问题' };
+  const assistantRow = { id: 15, sessionId: 'session-1', role: 'ASSISTANT', content: '原回答' };
+
+  const buildChat = (options: {
+    binding: Record<string, unknown> | null;
+    historyRows?: unknown[];
+    rewriteTarget?: unknown;
+    promptRow?: unknown;
+    httpPost?: jest.Mock;
+  }) => {
+    const http = { post: options.httpPost ?? jest.fn(() => of({ data: { on() {} } })) };
+    const sessionService = {
+      findSessionForChat: jest.fn(async () => options.binding),
+      existSession: jest.fn(async () => Boolean(options.binding)),
+      createSession: jest.fn(async () => ({ id: 'created-session' })),
+      setSessionLlmModelIdIfNull: jest.fn(async () => undefined),
+      setSessionLlmModelId: jest.fn(async () => undefined),
+      updateSystemPrompt: jest.fn(async () => undefined)
+    };
+    const messageCreate = jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: 101, ...data }));
+    const messageFindMany = jest.fn(async (_args?: unknown) => options.historyRows ?? []);
+    const messageFindFirst = jest.fn(async ({ where }: { where?: { id?: unknown } }) => {
+      if (where && where.id && typeof where.id === 'object') return options.promptRow ?? null;
+      return options.rewriteTarget ?? null;
+    });
+    const sessionUpdate = jest.fn(async ({ data }: { data: Record<string, unknown> }) => data);
+    const tx = {
+      message: {
+        update: jest.fn(async () => ({})),
+        deleteMany: jest.fn(async () => ({ count: 1 })),
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: 102, ...data }))
+      },
+      session: {
+        update: jest.fn(async () => ({})),
+        updateMany: jest.fn(async () => ({ count: 0 }))
+      }
+    };
+    const prisma = {
+      message: { create: messageCreate, findMany: messageFindMany, findFirst: messageFindFirst },
+      session: { update: sessionUpdate },
+      userProviderKey: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn().mockResolvedValue(null) },
+      $transaction: jest.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx))
+    };
+    const activeStreams = new ActiveStreamRegistry();
+    const chat = new ChatService(sessionService as never, prisma as never, http as never, activeStreams);
+    return {
+      chat,
+      http,
+      prisma,
+      sessionService,
+      tx,
+      sessionUpdate,
+      messageCreate,
+      messageFindMany,
+      messageFindFirst,
+      activeStreams
+    };
+  };
+
+  const sixMessages = () =>
+    Array.from({ length: 6 }, (_, index) => ({
+      id: index + 1,
+      role: index % 2 === 0 ? 'USER' : 'ASSISTANT',
+      content:
+        index === 1
+          ? '<<<FILE name="a.log" size="5" lines="1">>>\nsecret line\n<<<END FILE>>> 消息2'
+          : `消息${index + 1}`
+    }));
+
+  it('assembles summary context authoritatively from DB messages after the anchor', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const { chat, http, messageFindMany, messageCreate } = buildChat({
+      binding: {
+        llmModelId: 'qwen3.8-flash',
+        systemPrompt: '系统预设',
+        contextSummary: '早期摘要',
+        summaryUpToMessageId: 10
+      },
+      historyRows: [
+        { role: 'USER', content: '锚点后用户' },
+        { role: 'ASSISTANT', content: '锚点后回答' }
+      ]
+    });
+
+    await chat.chatStream(
+      'user-1',
+      [
+        { role: 'user', content: '锚点前旧问题' },
+        { role: 'assistant', content: '锚点前旧回答' },
+        { role: 'user', content: '本轮新问题' }
+      ],
+      'session-1',
+      undefined,
+      'markdown'
+    );
+
+    expect(messageFindMany).toHaveBeenCalledWith({
+      where: { sessionId: 'session-1', id: { gt: 10 } },
+      orderBy: { id: 'asc' },
+      select: { role: true, content: true }
+    });
+    const sent = http.post.mock.calls[0][1].messages;
+    expect(sent).toEqual([
+      { role: 'system', content: expect.stringContaining('Markdown') },
+      { role: 'system', content: '系统预设' },
+      { role: 'system', content: buildContextSummarySystemMessage('早期摘要') },
+      { role: 'user', content: '锚点后用户' },
+      { role: 'assistant', content: '锚点后回答' },
+      { role: 'user', content: '本轮新问题' }
+    ]);
+    expect(JSON.stringify(sent)).not.toContain('锚点前旧问题');
+    expect(JSON.stringify(sent)).not.toContain('锚点前旧回答');
+    expect(messageCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ role: 'USER', content: '本轮新问题' })
+    });
+  });
+
+  it('skips the old summary and clears it atomically when rewriting at or before the summary anchor', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const { chat, http, tx, messageFindMany, sessionService } = buildChat({
+      binding: {
+        llmModelId: 'qwen3.8-flash',
+        systemPrompt: null,
+        contextSummary: '旧摘要内容',
+        summaryUpToMessageId: 20
+      },
+      rewriteTarget: userRow
+    });
+
+    const result = await chat.chatStream(
+      'user-1',
+      [{ role: 'user', content: '改写后的问题' }],
+      'session-1',
+      'qwen3.8-flash',
+      undefined,
+      { editUserMessageId: 12 }
+    );
+
+    expect(messageFindMany).not.toHaveBeenCalled();
+    const sent = http.post.mock.calls[0][1].messages;
+    expect(sent).toEqual([{ role: 'user', content: '改写后的问题' }]);
+    expect(JSON.stringify(sent)).not.toContain('旧摘要内容');
+    expect(sessionService.setSessionLlmModelId).not.toHaveBeenCalled();
+
+    await chat.commitRewrite('user-1', result.rewrite!, '新的回答', '', { promptTokens: 5, completionTokens: 7 });
+    expect(tx.message.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        sessionId: 'session-1',
+        role: 'ASSISTANT',
+        content: '新的回答',
+        modelId: 'qwen3.8-flash',
+        promptTokens: 5,
+        completionTokens: 7
+      })
+    });
+    expect(tx.session.updateMany).toHaveBeenCalledWith({
+      where: { id: 'session-1', summaryUpToMessageId: { gte: 12 } },
+      data: { contextSummary: null, summaryUpToMessageId: null }
+    });
+  });
+
+  it('keeps the old summary when a rewrite transaction fails before clearing', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const { chat, tx } = buildChat({
+      binding: {
+        llmModelId: 'qwen3.8-flash',
+        systemPrompt: null,
+        contextSummary: '旧摘要内容',
+        summaryUpToMessageId: 20
+      },
+      rewriteTarget: userRow
+    });
+    tx.message.create.mockRejectedValueOnce(new Error('transaction failed'));
+
+    await expect(
+      chat.commitRewrite(
+        'user-1',
+        { type: 'edit', sessionId: 'session-1', userMessageId: 12, content: '改写后的问题', modelId: 'qwen3.8-flash' },
+        '新的回答'
+      )
+    ).rejects.toThrow('transaction failed');
+    expect(tx.session.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('injects the summary for an edit after the anchor and excludes the rewritten message from DB history', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const { chat, http, messageFindMany } = buildChat({
+      binding: {
+        llmModelId: 'qwen3.8-flash',
+        systemPrompt: null,
+        contextSummary: '摘要X',
+        summaryUpToMessageId: 10
+      },
+      rewriteTarget: userRow,
+      historyRows: [{ role: 'ASSISTANT', content: '锚点后旧回答' }]
+    });
+
+    await chat.chatStream(
+      'user-1',
+      [
+        { role: 'user', content: '锚点前旧问题' },
+        { role: 'assistant', content: '锚点前旧回答' },
+        { role: 'user', content: '改写后的问题' }
+      ],
+      'session-1',
+      'qwen3.8-flash',
+      undefined,
+      { editUserMessageId: 12 }
+    );
+
+    expect(messageFindMany).toHaveBeenCalledWith({
+      where: { sessionId: 'session-1', id: { gt: 10, lt: 12 } },
+      orderBy: { id: 'asc' },
+      select: { role: true, content: true }
+    });
+    const sent = http.post.mock.calls[0][1].messages;
+    expect(sent).toEqual([
+      { role: 'system', content: buildContextSummarySystemMessage('摘要X') },
+      { role: 'assistant', content: '锚点后旧回答' },
+      { role: 'user', content: '改写后的问题' }
+    ]);
+    expect(JSON.stringify(sent)).not.toContain('锚点前旧问题');
+  });
+
+  it('injects the summary for a regeneration after the anchor using the prompt row as the upper bound', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const { chat, http, messageFindMany, messageFindFirst } = buildChat({
+      binding: {
+        llmModelId: 'qwen3.8-flash',
+        systemPrompt: null,
+        contextSummary: '摘要Y',
+        summaryUpToMessageId: 10
+      },
+      rewriteTarget: assistantRow,
+      promptRow: { id: 12 },
+      historyRows: [{ role: 'ASSISTANT', content: '锚点后回答' }]
+    });
+
+    await chat.chatStream('user-1', [{ role: 'user', content: '原问题' }], 'session-1', 'qwen3.8-flash', undefined, {
+      regenerateAssistantMessageId: 15
+    });
+
+    expect(messageFindMany).toHaveBeenCalledWith({
+      where: { sessionId: 'session-1', id: { gt: 10, lt: 12 } },
+      orderBy: { id: 'asc' },
+      select: { role: true, content: true }
+    });
+    expect(messageFindFirst).toHaveBeenCalledWith({
+      where: { sessionId: 'session-1', id: { lt: 15 }, role: 'USER' },
+      orderBy: { id: 'desc' },
+      select: { id: true }
+    });
+    expect(http.post.mock.calls[0][1].messages).toEqual([
+      { role: 'system', content: buildContextSummarySystemMessage('摘要Y') },
+      { role: 'assistant', content: '锚点后回答' },
+      { role: 'user', content: '原问题' }
+    ]);
+  });
+
+  it('resends the current user prompt with the summary when regenerating an assistant whose prompt is at or before the anchor', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const { chat, http, messageFindMany } = buildChat({
+      binding: {
+        llmModelId: 'qwen3.8-flash',
+        systemPrompt: null,
+        contextSummary: '摘要Z',
+        summaryUpToMessageId: 12
+      },
+      rewriteTarget: assistantRow,
+      promptRow: { id: 12 },
+      historyRows: []
+    });
+
+    await chat.chatStream('user-1', [{ role: 'user', content: '原问题' }], 'session-1', 'qwen3.8-flash', undefined, {
+      regenerateAssistantMessageId: 15
+    });
+
+    expect(messageFindMany).toHaveBeenCalledWith({
+      where: { sessionId: 'session-1', id: { gt: 12, lt: 12 } },
+      orderBy: { id: 'asc' },
+      select: { role: true, content: true }
+    });
+    expect(http.post.mock.calls[0][1].messages).toEqual([
+      { role: 'system', content: buildContextSummarySystemMessage('摘要Z') },
+      { role: 'user', content: '原问题' }
+    ]);
+  });
+
+  it('disables stream_options immediately when LLM_INCLUDE_USAGE=false', () => {
+    clearLlmEnv();
+    const messages = [{ role: 'user', content: '你好' }];
+    expect(buildProviderChatBody('dashscope', 'qwen3.7-plus', messages).stream_options).toEqual({
+      include_usage: true
+    });
+
+    process.env.LLM_INCLUDE_USAGE = 'false';
+    expect(buildProviderChatBody('dashscope', 'qwen3.7-plus', messages)).not.toHaveProperty('stream_options');
+
+    process.env.LLM_INCLUDE_USAGE = 'true';
+    expect(buildProviderChatBody('dashscope', 'qwen3.7-plus', messages).stream_options).toEqual({
+      include_usage: true
+    });
+  });
+
+  it('recognizes only HTTP 400 bodies mentioning stream_options or include_usage', () => {
+    expect(
+      isStreamOptionsUnsupportedError({
+        upstreamStatus: 400,
+        upstreamBody: '{"error":{"message":"Unsupported parameter: stream_options"}}'
+      })
+    ).toBe(true);
+    expect(
+      isStreamOptionsUnsupportedError({
+        response: { status: 400, data: { error: { message: 'include_usage is not supported' } } }
+      })
+    ).toBe(true);
+    expect(
+      isStreamOptionsUnsupportedError({
+        upstreamStatus: 400,
+        upstreamBody: '{"error":{"message":"invalid model"}}'
+      })
+    ).toBe(false);
+    expect(isStreamOptionsUnsupportedError({ upstreamStatus: 500, upstreamBody: 'stream_options crashed' })).toBe(
+      false
+    );
+    expect(isStreamOptionsUnsupportedError(null)).toBe(false);
+  });
+
+  it('retries once without stream_options when upstream rejects it with HTTP 400', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const httpPost = jest
+      .fn()
+      .mockReturnValueOnce(
+        throwError(() => ({
+          message: 'Request failed with status code 400',
+          response: { status: 400, data: { error: { message: 'Unsupported parameter: stream_options' } } }
+        }))
+      )
+      .mockReturnValueOnce(of({ data: { on() {} } }));
+    const { chat } = buildChat({ binding: null, httpPost });
+
+    const result = await chat.chatStream('user-1', [{ role: 'user', content: '你好' }], undefined, 'qwen3.8-flash');
+
+    expect(result.provider).toBe('dashscope');
+    expect(httpPost).toHaveBeenCalledTimes(2);
+    expect(httpPost.mock.calls[0][1]).toHaveProperty('stream_options', { include_usage: true });
+    expect(httpPost.mock.calls[1][1]).not.toHaveProperty('stream_options');
+    expect(httpPost.mock.calls[1][1]).toMatchObject({ model: 'qwen3.8-flash', stream: true });
+  });
+
+  it('does not retry on unrelated HTTP 400 or when include_usage is disabled', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const unrelated = jest.fn(() =>
+      throwError(() => ({
+        message: 'Request failed with status code 400',
+        response: { status: 400, data: { error: { message: 'invalid request' } } }
+      }))
+    );
+    const first = buildChat({ binding: null, httpPost: unrelated });
+    await expect(
+      first.chat.chatStream('user-1', [{ role: 'user', content: '你好' }], undefined, 'qwen3.8-flash')
+    ).rejects.toMatchObject({ upstreamStatus: 400 });
+    expect(unrelated).toHaveBeenCalledTimes(1);
+
+    process.env.LLM_INCLUDE_USAGE = 'false';
+    const disabled = jest.fn(() =>
+      throwError(() => ({
+        message: 'Request failed with status code 400',
+        response: { status: 400, data: { error: { message: 'stream_options unknown' } } }
+      }))
+    );
+    const second = buildChat({ binding: null, httpPost: disabled });
+    await expect(
+      second.chat.chatStream('user-1', [{ role: 'user', content: '你好' }], undefined, 'qwen3.8-flash')
+    ).rejects.toMatchObject({ upstreamStatus: 400 });
+    expect(disabled).toHaveBeenCalledTimes(1);
+    expect(disabled.mock.calls[0][1]).not.toHaveProperty('stream_options');
+  });
+
+  it('persists promptTokens and completionTokens on assistant messages and keeps them absent without usage', async () => {
+    clearLlmEnv();
+    const { chat, messageCreate } = buildChat({ binding: { llmModelId: 'qwen3.8-flash' } });
+
+    await chat.saveAssistantMsg('user-1', 'session-1', '答案', '思考', 'qwen3.7-plus', {
+      promptTokens: 12,
+      completionTokens: 34
+    });
+    expect(messageCreate).toHaveBeenLastCalledWith({
+      data: {
+        sessionId: 'session-1',
+        role: 'ASSISTANT',
+        content: '答案',
+        reasoning: '思考',
+        modelId: 'qwen3.7-plus',
+        promptTokens: 12,
+        completionTokens: 34
+      }
+    });
+
+    await chat.saveAssistantMsg('user-1', 'session-1', '答案', '', 'qwen3.7-plus', null);
+    expect(messageCreate.mock.calls[1][0].data).not.toHaveProperty('promptTokens');
+    expect(messageCreate.mock.calls[1][0].data).not.toHaveProperty('completionTokens');
+  });
+
+  it('compresses the early messages once, strips file blocks, and stores the summary', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const httpPost = jest.fn(() =>
+      of({ data: { choices: [{ message: { content: '  新的摘要  ', reasoning_content: '不应采用' } }] } })
+    );
+    const { chat, http, messageFindMany, sessionUpdate } = buildChat({
+      binding: {
+        llmModelId: 'qwen3.8-flash',
+        systemPrompt: null,
+        contextSummary: null,
+        summaryUpToMessageId: null
+      },
+      historyRows: sixMessages(),
+      httpPost
+    });
+
+    const result = await chat.compressSessionSummary('user-1', 'session-1');
+
+    expect(messageFindMany).toHaveBeenCalledWith({
+      where: { sessionId: 'session-1' },
+      orderBy: { id: 'asc' },
+      select: { id: true, role: true, content: true }
+    });
+    expect(http.post).toHaveBeenCalledWith(
+      'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
+      expect.objectContaining({
+        model: 'qwen3.8-flash',
+        stream: false,
+        max_tokens: 4096,
+        temperature: 0.7,
+        enable_thinking: false
+      }),
+      expect.objectContaining({
+        timeout: 60000,
+        headers: expect.objectContaining({ Authorization: 'Bearer dashscope-key' })
+      })
+    );
+    const body = http.post.mock.calls[0][1];
+    expect(body).not.toHaveProperty('stream_options');
+    expect(body.messages).toHaveLength(2);
+    expect(body.messages[0].role).toBe('system');
+    const transcript = body.messages[1].content as string;
+    expect(transcript).toContain('[文件：a.log]');
+    expect(transcript).not.toContain('secret line');
+    expect(transcript).toContain('消息1');
+    expect(transcript).toContain('消息2');
+    expect(transcript).not.toContain('消息3');
+    expect(transcript).not.toContain('不应采用');
+
+    expect(sessionUpdate).toHaveBeenCalledWith({
+      where: { id: 'session-1' },
+      data: { contextSummary: '新的摘要', summaryUpToMessageId: 2 },
+      select: { contextSummary: true, summaryUpToMessageId: true }
+    });
+    expect(result).toEqual({ contextSummary: '新的摘要', summaryUpToMessageId: 2 });
+  });
+
+  it('runs incremental compression with the old summary and only messages after the old anchor', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const rows = Array.from({ length: 8 }, (_, index) => ({
+      id: index + 1,
+      role: index % 2 === 0 ? 'USER' : 'ASSISTANT',
+      content: `消息${index + 1}`
+    }));
+    const httpPost = jest.fn(() => of({ data: { choices: [{ message: { content: '合并后的摘要' } }] } }));
+    const { chat, http, sessionUpdate } = buildChat({
+      binding: {
+        llmModelId: 'qwen3.8-flash',
+        systemPrompt: null,
+        contextSummary: '旧摘要内容',
+        summaryUpToMessageId: 2
+      },
+      historyRows: rows,
+      httpPost
+    });
+
+    await chat.compressSessionSummary('user-1', 'session-1');
+
+    const transcript = http.post.mock.calls[0][1].messages[1].content as string;
+    expect(transcript).toContain('已有早期对话摘要：\n旧摘要内容');
+    expect(transcript).toContain('消息3');
+    expect(transcript).toContain('消息4');
+    expect(transcript).not.toContain('消息1');
+    expect(transcript).not.toContain('消息2');
+    expect(transcript).not.toContain('消息5');
+    expect(transcript).not.toContain('消息8');
+    expect(sessionUpdate).toHaveBeenCalledWith({
+      where: { id: 'session-1' },
+      data: { contextSummary: '合并后的摘要', summaryUpToMessageId: 4 },
+      select: { contextSummary: true, summaryUpToMessageId: true }
+    });
+  });
+
+  it('rejects compression when there are fewer than 6 messages or the anchor would not advance', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const httpPost = jest.fn();
+
+    const shortChat = buildChat({
+      binding: { llmModelId: 'qwen3.8-flash', contextSummary: null, summaryUpToMessageId: null },
+      historyRows: sixMessages().slice(1),
+      httpPost
+    });
+    await expect(shortChat.chat.compressSessionSummary('user-1', 'session-1')).rejects.toBeInstanceOf(
+      BadRequestException
+    );
+    expect(httpPost).not.toHaveBeenCalled();
+
+    const upToDate = buildChat({
+      binding: { llmModelId: 'qwen3.8-flash', contextSummary: '旧摘要', summaryUpToMessageId: 2 },
+      historyRows: sixMessages(),
+      httpPost
+    });
+    await expect(upToDate.chat.compressSessionSummary('user-1', 'session-1')).rejects.toBeInstanceOf(
+      BadRequestException
+    );
+    expect(upToDate.sessionUpdate).not.toHaveBeenCalled();
+    expect(httpPost).not.toHaveBeenCalled();
+  });
+
+  it('does not overwrite the old summary when compression fails', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const quotaFailure = jest.fn(() =>
+      throwError(() => ({
+        message: 'Request failed with status code 403',
+        response: { status: 403, data: { error: { message: 'Free quota exhausted', code: 'Arrearage' } } }
+      }))
+    );
+    const failed = buildChat({
+      binding: { llmModelId: 'qwen3.8-flash', contextSummary: '旧摘要', summaryUpToMessageId: null },
+      historyRows: sixMessages(),
+      httpPost: quotaFailure
+    });
+
+    const error = await failed.chat.compressSessionSummary('user-1', 'session-1').catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(HttpException);
+    expect((error as HttpException).getStatus()).toBe(500);
+    expect((error as HttpException).getResponse()).toBe(quotaExhaustedMessage('platform'));
+    expect(failed.sessionUpdate).not.toHaveBeenCalled();
+
+    const emptyFailure = buildChat({
+      binding: { llmModelId: 'qwen3.8-flash', contextSummary: '旧摘要', summaryUpToMessageId: null },
+      historyRows: sixMessages(),
+      httpPost: jest.fn(() => of({ data: { choices: [{ message: { content: '   ', reasoning_content: '思考' } }] } }))
+    });
+    await expect(emptyFailure.chat.compressSessionSummary('user-1', 'session-1')).rejects.toBeInstanceOf(
+      BadGatewayException
+    );
+    expect(emptyFailure.sessionUpdate).not.toHaveBeenCalled();
+  });
+
+  it('truncates the stored summary to 4000 characters', async () => {
+    clearLlmEnv();
+    process.env.DASHSCOPE_API_KEY = 'dashscope-key';
+    const { chat, sessionUpdate } = buildChat({
+      binding: { llmModelId: 'qwen3.8-flash', contextSummary: null, summaryUpToMessageId: null },
+      historyRows: sixMessages(),
+      httpPost: jest.fn(() => of({ data: { choices: [{ message: { content: '摘'.repeat(5000) } }] } }))
+    });
+
+    await chat.compressSessionSummary('user-1', 'session-1');
+
+    const data = sessionUpdate.mock.calls[0][0].data as { contextSummary: string };
+    expect(data.contextSummary).toHaveLength(4000);
+  });
+
+  it('rejects compression without an API key before calling upstream', async () => {
+    clearLlmEnv();
+    const httpPost = jest.fn();
+    const { chat, sessionUpdate } = buildChat({
+      binding: { llmModelId: 'qwen3.8-flash', contextSummary: null, summaryUpToMessageId: null },
+      historyRows: sixMessages(),
+      httpPost
+    });
+
+    await expect(chat.compressSessionSummary('user-1', 'session-1')).rejects.toThrow('未配置通义 DashScope API Key');
+    expect(httpPost).not.toHaveBeenCalled();
+    expect(sessionUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('compress provider body', () => {
+  const saved = snapshotEnv();
+  afterEach(() => restoreEnv(saved));
+
+  it('disables optional thinking and caps max_tokens at 4096 for every model', () => {
+    clearLlmEnv();
+    const messages = [{ role: 'user', content: '请压缩' }];
+
+    expect(buildCompressProviderBody('dashscope', 'qwen3.8-flash', messages, 'optional')).toEqual({
+      model: 'qwen3.8-flash',
+      messages,
+      stream: false,
+      max_tokens: 4096,
+      temperature: 0.7,
+      enable_thinking: false
+    });
+    expect(buildCompressProviderBody('dashscope', 'qwen-max', messages, 'unsupported')).toEqual({
+      model: 'qwen-max',
+      messages,
+      stream: false,
+      max_tokens: 4096,
+      temperature: 0.7
+    });
+    expect(buildCompressProviderBody('openai_compatible', 'deepseek-flash', messages, 'optional')).toEqual({
+      model: 'deepseek-flash',
+      messages,
+      stream: false,
+      max_tokens: 4096,
+      thinking: { type: 'disabled' }
+    });
+    expect(buildCompressProviderBody('dashscope', 'qwq-plus', messages, 'always')).toEqual({
+      model: 'qwq-plus',
+      messages,
+      stream: false,
+      max_tokens: 4096,
+      temperature: 0.7
+    });
+
+    process.env.LLM_MAX_TOKENS = '10000';
+    expect(buildCompressProviderBody('dashscope', 'qwen3.8-flash', messages, 'optional').max_tokens).toBe(4096);
+    process.env.LLM_MAX_TOKENS = '2000';
+    expect(buildCompressProviderBody('dashscope', 'qwen3.8-flash', messages, 'optional').max_tokens).toBe(2000);
   });
 });

@@ -1,4 +1,14 @@
-import { Controller, Get, Post, Body, Res, Logger, HttpException, ConflictException } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Res,
+  Logger,
+  BadRequestException,
+  HttpException,
+  ConflictException
+} from '@nestjs/common';
 import { ChatService } from '../services/chat.services';
 import { accumulateAssistantFromSseChunk, type AssistantSseState } from '../utils/assistant-sse';
 import {
@@ -9,7 +19,7 @@ import {
 } from '../utils/chat-stream-events';
 import { appendQuotaNotice, QUOTA_EXHAUSTED_CODE, sessionIdOf } from '../utils/quota-exhausted';
 import { formatSafeUpstreamErrorForLog } from '../utils/upstream-error-log';
-import { ChatDto, ChatModelListDto, ChatStreamCancelDto } from '../dtos/chat.dto';
+import { ChatCompressDto, ChatDto, ChatModelListDto, ChatStreamCancelDto } from '../dtos/chat.dto';
 import { type Response } from 'express';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import type { JwtPayload } from 'src/modules/auth/interfaces/jwt-payload.interface';
@@ -135,10 +145,11 @@ export class ChatController {
     const saveAssistantIfAny = async (commitRewrite = false): Promise<SaveAssistantResult> => {
       flushTrailingLine();
       const hasContent = Boolean(sseState.content.trim() || sseState.reasoning.trim());
+      const usage = sseState.usage ?? null;
       if (rewrite) {
         if (!commitRewrite || !hasContent) return { saved: true, assistantMessageId: null };
         try {
-          await this.chatService.commitRewrite(user.sub, rewrite, sseState.content, sseState.reasoning);
+          await this.chatService.commitRewrite(user.sub, rewrite, sseState.content, sseState.reasoning, usage);
           return { saved: true, assistantMessageId: null };
         } catch (error) {
           this.logger.error(`提交改写历史失败，sessionId=${sessionId}`, error as Error);
@@ -152,7 +163,8 @@ export class ChatController {
           sessionId,
           sseState.content,
           sseState.reasoning,
-          modelId
+          modelId,
+          usage
         );
         return { saved: true, assistantMessageId: savedMessage?.id ?? null };
       } catch (error) {
@@ -250,6 +262,32 @@ export class ChatController {
       await finish('cancel');
     };
     this.activeStreams.set(sessionId, { userId: user.sub, cancel: cancelCooperatively });
+  }
+
+  /**
+   * 压缩会话早期对话为上下文摘要。
+   * 先校验会话归属，再同步登记占位锁，防止压缩期间发消息/切模型/改写/重入。
+   */
+  @Post('compress')
+  @ApiOperation({ summary: '压缩会话早期对话为上下文摘要（保留最近 4 条消息，增量合并旧摘要）' })
+  @ApiBody({ type: ChatCompressDto })
+  @ApiProduces('application/json')
+  async compress(@Body() body: ChatCompressDto, @CurrentUser() user: JwtPayload) {
+    const sessionId = body.sessionId?.trim();
+    if (!sessionId) throw new BadRequestException('sessionId 不能为空');
+    await this.chatService.findCompressBinding(user.sub, sessionId);
+    if (this.activeStreams.has(sessionId)) {
+      throw new ConflictException('当前会话正在生成回复，请先停止或等待完成');
+    }
+    const placeholder = { userId: user.sub, cancel: async () => undefined };
+    this.activeStreams.set(sessionId, placeholder);
+    try {
+      return await this.chatService.compressSessionSummary(user.sub, sessionId);
+    } finally {
+      if (this.activeStreams.get(sessionId) === placeholder) {
+        this.activeStreams.delete(sessionId);
+      }
+    }
   }
 
   /**

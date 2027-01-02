@@ -1,4 +1,11 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import {
+  BadGatewayException,
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  HttpStatus,
+  Injectable
+} from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
 import { SessionService, SESSION_SYSTEM_PROMPT_MAX_LENGTH } from 'src/modules/session/services/session.service';
@@ -21,6 +28,18 @@ import {
   type PreparedRewrite
 } from '../utils/chat-rewrite';
 import { Role } from 'src/constants/role.const';
+import type { AssistantUsage } from '../utils/assistant-sse';
+import { classifyStreamError } from '../utils/chat-stream-events';
+import {
+  COMPRESS_MAX_TOKENS,
+  COMPRESS_MIN_MESSAGES,
+  COMPRESS_TIMEOUT_MS,
+  buildCompressPromptMessages,
+  buildCompressTranscript,
+  extractCompressSummary,
+  resolveCompressAnchorId,
+  takeMessagesToCompress
+} from '../utils/chat-compress';
 import { ActiveStreamRegistry } from '../utils/active-stream-registry';
 import {
   defaultLlmProviderFromEnv,
@@ -139,6 +158,42 @@ const resolveThinkingMaxTokens = (provider: LlmProviderName, thinkingOn: boolean
   return provider === 'dashscope' ? 16384 : 65536;
 };
 
+/** 流式请求默认附带 stream_options.include_usage；LLM_INCLUDE_USAGE=false 时即时关闭。 */
+const includeUsageEnabled = (): boolean => process.env.LLM_INCLUDE_USAGE?.trim().toLowerCase() !== 'false';
+
+const upstreamStatusOf = (error: unknown): number | undefined => {
+  if (!error || typeof error !== 'object') return undefined;
+  const record = error as { upstreamStatus?: unknown; status?: unknown; response?: { status?: unknown } };
+  const raw = record.upstreamStatus ?? record.response?.status ?? record.status;
+  return typeof raw === 'number' ? raw : undefined;
+};
+
+/** 仅当上游返回 HTTP 400 且错误体明确提到 stream_options / include_usage 时需要去掉该字段重试。 */
+export const isStreamOptionsUnsupportedError = (error: unknown): boolean => {
+  if (upstreamStatusOf(error) !== 400) return false;
+  if (!error || typeof error !== 'object') return false;
+  const record = error as { upstreamBody?: unknown; response?: { data?: unknown } };
+  let text = typeof record.upstreamBody === 'string' ? record.upstreamBody : '';
+  if (!text) {
+    const data = record.response?.data;
+    if (typeof data === 'string') text = data;
+    else if (data && typeof data === 'object') {
+      try {
+        text = JSON.stringify(data);
+      } catch {
+        text = '';
+      }
+    }
+  }
+  return /stream_options|include_usage/i.test(text);
+};
+
+export const CONTEXT_SUMMARY_SYSTEM_PREFIX =
+  '以下是本会话早期对话的上下文摘要，请将其作为已发生的对话背景，在回答中保持与摘要一致：';
+
+export const buildContextSummarySystemMessage = (summary: string): string =>
+  `${CONTEXT_SUMMARY_SYSTEM_PREFIX}\n\n${summary.trim()}`;
+
 /**
  * 按模型思考档位构造上游请求体。
  * - unsupported：禁止发送思考字段，max_tokens 8192
@@ -157,6 +212,7 @@ export const buildProviderChatBody = (
     model,
     messages: messages.map((item) => ({ role: item.role, content: item.content })),
     stream: true,
+    ...(includeUsageEnabled() ? { stream_options: { include_usage: true } } : {}),
     max_tokens: resolveThinkingMaxTokens(provider, thinkingOn)
   };
   if (provider === 'dashscope') {
@@ -164,6 +220,28 @@ export const buildProviderChatBody = (
     if (thinkingMode !== 'unsupported') body.enable_thinking = thinkingOn;
   } else if (thinkingMode !== 'unsupported') {
     body.thinking = { type: thinkingOn ? 'enabled' : 'disabled' };
+  }
+  return body;
+};
+
+/** 压缩摘要使用非流式请求：关闭可选思考，max_tokens 不超过 4096。 */
+export const buildCompressProviderBody = (
+  provider: LlmProviderName,
+  model: string,
+  messages: ChatStreamMessage[],
+  thinkingMode: ModelThinkingMode
+): Record<string, unknown> => {
+  const body: Record<string, unknown> = {
+    model,
+    messages: messages.map((item) => ({ role: item.role, content: item.content })),
+    stream: false,
+    max_tokens: Math.min(resolveThinkingMaxTokens(provider, false), COMPRESS_MAX_TOKENS)
+  };
+  if (provider === 'dashscope') {
+    body.temperature = 0.7;
+    if (thinkingMode === 'optional') body.enable_thinking = false;
+  } else if (thinkingMode === 'optional') {
+    body.thinking = { type: 'disabled' };
   }
   return body;
 };
@@ -339,7 +417,14 @@ export class ChatService {
     role: string,
     content: string,
     sessionId?: string,
-    opts?: { llmModelId?: string; modelId?: string; reasoning?: string; systemPrompt?: string }
+    opts?: {
+      llmModelId?: string;
+      modelId?: string;
+      reasoning?: string;
+      systemPrompt?: string;
+      promptTokens?: number;
+      completionTokens?: number;
+    }
   ) {
     let realSessionId = sessionId?.trim() || undefined;
     if (!realSessionId || !(await this.sessionService.existSession(realSessionId, userId))) {
@@ -358,7 +443,9 @@ export class ChatService {
         role: dbRole,
         content,
         ...(reasoning ? { reasoning } : {}),
-        ...(modelId ? { modelId } : {})
+        ...(modelId ? { modelId } : {}),
+        ...(typeof opts?.promptTokens === 'number' ? { promptTokens: opts.promptTokens } : {}),
+        ...(typeof opts?.completionTokens === 'number' ? { completionTokens: opts.completionTokens } : {})
       }
     });
     return { ...msg, role: roleToLowerCase(msg.role), sessionId: realSessionId };
@@ -385,6 +472,8 @@ export class ChatService {
     let boundModelId: string | null = null;
     let sessionFound = false;
     let boundSystemPrompt: string | null = null;
+    let boundContextSummary: string | null = null;
+    let boundSummaryUpToMessageId: number | null = null;
     if (effectiveSessionId) {
       const binding = await this.sessionService.findSessionForChat(userId, effectiveSessionId);
       if (!binding) {
@@ -393,6 +482,13 @@ export class ChatService {
         sessionFound = true;
         boundModelId = binding.llmModelId?.trim() || null;
         boundSystemPrompt = binding.systemPrompt?.trim() || null;
+        boundContextSummary = binding.contextSummary?.trim() || null;
+        boundSummaryUpToMessageId =
+          typeof binding.summaryUpToMessageId === 'number' &&
+          Number.isSafeInteger(binding.summaryUpToMessageId) &&
+          binding.summaryUpToMessageId > 0
+            ? binding.summaryUpToMessageId
+            : null;
       }
     }
     if (effectiveSessionId && this.activeStreams.has(effectiveSessionId)) {
@@ -430,8 +526,12 @@ export class ChatService {
       const messagesForContext = effectiveSystemPrompt
         ? [{ role: 'system', content: effectiveSystemPrompt }, ...messages]
         : messages;
-      const normalizedMessages = this.normalizeContext(messagesForContext, resolveContextBudget(model), responseFormat);
-      const userContent = normalizedMessages[normalizedMessages.length - 1].content;
+      const baseNormalizedMessages = this.normalizeContext(
+        messagesForContext,
+        resolveContextBudget(model),
+        responseFormat
+      );
+      const userContent = baseNormalizedMessages[baseNormalizedMessages.length - 1].content;
 
       let rewriteIntent;
       try {
@@ -445,6 +545,36 @@ export class ChatService {
           throw new BadRequestException(error.message);
         }
         throw error;
+      }
+
+      let normalizedMessages = baseNormalizedMessages;
+      const rewriteAnchorId = rewriteIntent
+        ? rewriteIntent.type === 'edit'
+          ? rewriteIntent.userMessageId
+          : rewriteIntent.assistantMessageId
+        : null;
+      // 摘要生效时由服务端权威从 DB 重装锚点后消息；改写位置 <= 摘要锚点时不注入旧摘要。
+      const summaryActive =
+        Boolean(effectiveSessionId) &&
+        boundContextSummary !== null &&
+        boundSummaryUpToMessageId !== null &&
+        (rewriteAnchorId === null || rewriteAnchorId > boundSummaryUpToMessageId);
+      if (summaryActive && effectiveSessionId && boundContextSummary && boundSummaryUpToMessageId !== null) {
+        const historyMessages = await this.loadSummaryContextMessages(
+          effectiveSessionId,
+          boundSummaryUpToMessageId,
+          rewriteIntent
+        );
+        normalizedMessages = this.normalizeContext(
+          [
+            ...(effectiveSystemPrompt ? [{ role: 'system', content: effectiveSystemPrompt }] : []),
+            { role: 'system', content: buildContextSummarySystemMessage(boundContextSummary) },
+            ...historyMessages,
+            { role: 'user', content: userContent }
+          ],
+          resolveContextBudget(model),
+          responseFormat
+        );
       }
 
       if (rewriteIntent) {
@@ -542,7 +672,13 @@ export class ChatService {
    * 生成成功后再改写历史：更新/删除目标消息，并写入新的助手回复。
    * 必须在同一事务里完成，避免只删了后续消息却没有新回复。
    */
-  async commitRewrite(userId: string, rewrite: PreparedRewrite, content: string, reasoning?: string) {
+  async commitRewrite(
+    userId: string,
+    rewrite: PreparedRewrite,
+    content: string,
+    reasoning?: string,
+    usage?: AssistantUsage | null
+  ) {
     const text = content.trim();
     const thought = reasoning?.trim();
     if (!text && !thought) return;
@@ -550,6 +686,7 @@ export class ChatService {
       throw new BadRequestException('会话不存在');
     }
     const modelId = rewrite.modelId?.trim() || undefined;
+    const rewriteAnchorId = rewrite.type === 'edit' ? rewrite.userMessageId : rewrite.assistantMessageId;
 
     await this.prisma.$transaction(async (tx) => {
       if (rewrite.type === 'edit') {
@@ -565,7 +702,8 @@ export class ChatService {
           role: Role.ASSISTANT,
           content: text,
           ...(thought ? { reasoning: thought } : {}),
-          ...(modelId ? { modelId } : {})
+          ...(modelId ? { modelId } : {}),
+          ...(usage ? { promptTokens: usage.promptTokens, completionTokens: usage.completionTokens } : {})
         }
       });
       if (modelId) {
@@ -574,12 +712,53 @@ export class ChatService {
           data: { llmModelId: modelId }
         });
       }
+      // 改写位置 <= 摘要锚点时旧摘要失效；与历史改写同一事务原子清空，失败自动回滚。
+      await tx.session.updateMany({
+        where: { id: rewrite.sessionId, summaryUpToMessageId: { gte: rewriteAnchorId } },
+        data: { contextSummary: null, summaryUpToMessageId: null }
+      });
     });
+  }
+
+  /** 摘要生效时从 DB 取锚点之后的历史消息；改写只取改写位置之前的部分。 */
+  private async loadSummaryContextMessages(
+    sessionId: string,
+    summaryUpToMessageId: number,
+    rewriteIntent: ReturnType<typeof parseChatRewrite>
+  ): Promise<ChatStreamMessage[]> {
+    let upperBoundExclusive: number | null = null;
+    if (rewriteIntent?.type === 'edit') {
+      upperBoundExclusive = rewriteIntent.userMessageId;
+    } else if (rewriteIntent?.type === 'regenerate') {
+      const promptRow = await this.prisma.message.findFirst({
+        where: { sessionId, id: { lt: rewriteIntent.assistantMessageId }, role: Role.USER },
+        orderBy: { id: 'desc' },
+        select: { id: true }
+      });
+      upperBoundExclusive = promptRow?.id ?? rewriteIntent.assistantMessageId;
+    }
+    const idFilter: { gt: number; lt?: number } = { gt: summaryUpToMessageId };
+    if (upperBoundExclusive !== null) idFilter.lt = upperBoundExclusive;
+    const rows = await this.prisma.message.findMany({
+      where: { sessionId, id: idFilter },
+      orderBy: { id: 'asc' },
+      select: { role: true, content: true }
+    });
+    return rows
+      .filter((row) => row.role === Role.USER || row.role === Role.ASSISTANT)
+      .map((row) => ({ role: roleToLowerCase(row.role), content: row.content }));
+  }
+
+  private providerBaseUrl(provider: LlmProviderName): string {
+    return provider === 'dashscope'
+      ? (process.env.DASHSCOPE_BASE_URL || 'https://dashscope.aliyuncs.com/compatible-mode/v1').replace(/\/$/, '')
+      : (process.env.LLM_BASE_URL || 'https://api.deepseek.com/v1').replace(/\/$/, '');
   }
 
   /**
    * 通义当前模型走 DashScope 的 OpenAI 兼容接口（北京旧域名仍可用）。
    * 思考在独立字段返回，正文仍是 content；参数按模型思考档位规范化。
+   * 上游 400 明确拒绝 stream_options 时单次去掉该字段重试。
    */
   private async openProviderStream(
     provider: LlmProviderName,
@@ -588,15 +767,11 @@ export class ChatService {
     key: string,
     enableThinking?: boolean
   ) {
-    const base =
-      provider === 'dashscope'
-        ? (process.env.DASHSCOPE_BASE_URL || 'https://dashscope.aliyuncs.com/compatible-mode/v1').replace(/\/$/, '')
-        : (process.env.LLM_BASE_URL || 'https://api.deepseek.com/v1').replace(/\/$/, '');
+    const base = this.providerBaseUrl(provider);
     const body = buildProviderChatBody(provider, model, messages, enableThinking);
-
-    try {
-      const res = await firstValueFrom(
-        this.http.post(`${base}/chat/completions`, body, {
+    const postStream = (requestBody: Record<string, unknown>) =>
+      firstValueFrom(
+        this.http.post(`${base}/chat/completions`, requestBody, {
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${key}`
@@ -605,10 +780,94 @@ export class ChatService {
           timeout: 120000
         })
       );
+
+    try {
+      const res = await postStream(body);
       return res.data as NodeJS.ReadableStream;
     } catch (error) {
-      throw await attachUpstreamHttpBody(error);
+      const attached = await attachUpstreamHttpBody(error);
+      if (!('stream_options' in body) || !isStreamOptionsUnsupportedError(attached)) {
+        throw attached;
+      }
+      const retryBody = { ...body };
+      delete retryBody.stream_options;
+      try {
+        const retryRes = await postStream(retryBody);
+        return retryRes.data as NodeJS.ReadableStream;
+      } catch (retryError) {
+        throw await attachUpstreamHttpBody(retryError);
+      }
     }
+  }
+
+  async findCompressBinding(userId: string, sessionId: string) {
+    const binding = await this.sessionService.findSessionForChat(userId, sessionId);
+    if (!binding) throw new BadRequestException('会话不存在');
+    return binding;
+  }
+
+  /**
+   * 压缩会话早期对话为上下文摘要：保留最近 4 条消息，增量合并旧摘要。
+   * 调用方（ChatController）负责 ActiveStreamRegistry 同步占位锁。
+   */
+  async compressSessionSummary(userId: string, sessionId: string) {
+    const binding = await this.findCompressBinding(userId, sessionId);
+    const messages = await this.prisma.message.findMany({
+      where: { sessionId },
+      orderBy: { id: 'asc' },
+      select: { id: true, role: true, content: true }
+    });
+    const newAnchorId = resolveCompressAnchorId(messages);
+    if (newAnchorId === null) {
+      throw new BadRequestException(`当前对话不足 ${COMPRESS_MIN_MESSAGES} 条消息，无需压缩`);
+    }
+    const oldAnchorId =
+      typeof binding.summaryUpToMessageId === 'number' && Number.isSafeInteger(binding.summaryUpToMessageId)
+        ? binding.summaryUpToMessageId
+        : null;
+    if (oldAnchorId !== null && oldAnchorId >= newAnchorId) {
+      throw new BadRequestException('当前对话的摘要已覆盖最新范围，无需重复压缩');
+    }
+    const oldSummary = oldAnchorId !== null ? binding.contextSummary?.trim() || null : null;
+    const messagesToCompress = takeMessagesToCompress(
+      messages.map((row) => ({ id: row.id, role: row.role, content: row.content })),
+      oldAnchorId,
+      newAnchorId
+    );
+    const transcript = buildCompressTranscript({ oldSummary, messages: messagesToCompress });
+    if (!transcript.trim()) throw new BadRequestException('没有可压缩的对话内容');
+
+    const modelInput = binding.llmModelId?.trim() || undefined;
+    const { provider, model } = this.resolveLlmFromRequest(modelInput);
+    const { key, source } = await this.resolveApiKeyFor(provider, userId);
+    const thinkingMode = resolveModelThinkingMode(provider, model);
+    const body = buildCompressProviderBody(provider, model, buildCompressPromptMessages(transcript), thinkingMode);
+
+    let responseData: unknown;
+    try {
+      const response = await firstValueFrom(
+        this.http.post(`${this.providerBaseUrl(provider)}/chat/completions`, body, {
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${key}`
+          },
+          timeout: COMPRESS_TIMEOUT_MS
+        })
+      );
+      responseData = response.data;
+    } catch (error) {
+      const failure = classifyStreamError(await attachUpstreamHttpBody(error), { keySource: source });
+      throw new HttpException(failure.message, HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+
+    const summary = extractCompressSummary(responseData);
+    if (!summary) throw new BadGatewayException('生成摘要失败，请稍后重试');
+
+    return this.prisma.session.update({
+      where: { id: sessionId },
+      data: { contextSummary: summary, summaryUpToMessageId: newAnchorId },
+      select: { contextSummary: true, summaryUpToMessageId: true }
+    });
   }
 
   async saveAssistantMsg(
@@ -616,7 +875,8 @@ export class ChatService {
     sessionId: string,
     content: string,
     reasoning?: string,
-    modelId?: string
+    modelId?: string,
+    usage?: AssistantUsage | null
   ): Promise<{ id: number } | null> {
     const text = content.trim();
     const thought = reasoning?.trim();
@@ -624,7 +884,8 @@ export class ChatService {
     if (!text && !thought) return null;
     const saved = await this.sendMsg(userId, 'assistant', text, sessionId, {
       ...(thought ? { reasoning: thought } : {}),
-      ...(modelId?.trim() ? { modelId: modelId.trim() } : {})
+      ...(modelId?.trim() ? { modelId: modelId.trim() } : {}),
+      ...(usage ? { promptTokens: usage.promptTokens, completionTokens: usage.completionTokens } : {})
     });
     return { id: saved.id };
   }

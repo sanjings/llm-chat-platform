@@ -13,6 +13,7 @@ import { ActiveStreamRegistry } from 'src/modules/chat/utils/active-stream-regis
 import { missingKeyReason, platformApiKeyFor, resolveSelectableCatalog } from 'src/modules/chat/utils/model-catalog';
 
 export const SESSION_SYSTEM_PROMPT_MAX_LENGTH = 2000;
+export const SESSION_SUMMARY_MAX_LENGTH = 4000;
 
 const SESSION_ITEM_SELECT = {
   id: true,
@@ -20,6 +21,8 @@ const SESSION_ITEM_SELECT = {
   llmModelId: true,
   pinnedAt: true,
   systemPrompt: true,
+  contextSummary: true,
+  summaryUpToMessageId: true,
   groupId: true,
   createTime: true,
   updateTime: true
@@ -128,16 +131,63 @@ export class SessionService {
     });
   }
 
-  /** 流式对话前解析会话是否属于当前用户及其已绑定模型 */
+  /** 流式对话前解析会话是否属于当前用户及其模型绑定、系统提示词与上下文摘要 */
   async findSessionForChat(
     userId: string,
     sessionId: string
-  ): Promise<{ llmModelId: string | null; systemPrompt: string | null } | null> {
+  ): Promise<{
+    llmModelId: string | null;
+    systemPrompt: string | null;
+    contextSummary: string | null;
+    summaryUpToMessageId: number | null;
+  } | null> {
     const row = await this.prisma.session.findFirst({
       where: { id: sessionId, userId },
-      select: { llmModelId: true, systemPrompt: true }
+      select: {
+        llmModelId: true,
+        systemPrompt: true,
+        contextSummary: true,
+        summaryUpToMessageId: true
+      }
     });
-    return row ? { llmModelId: row.llmModelId, systemPrompt: row.systemPrompt } : null;
+    return row
+      ? {
+          llmModelId: row.llmModelId,
+          systemPrompt: row.systemPrompt,
+          contextSummary: row.contextSummary,
+          summaryUpToMessageId: row.summaryUpToMessageId
+        }
+      : null;
+  }
+
+  /**
+   * 编辑或清除会话上下文摘要：
+   * - 传空串或 null 时同时清空摘要与锚点；
+   * - 无摘要锚点（summaryUpToMessageId 为空）时禁止写入非空摘要；
+   * - 流式生成中拒绝编辑。
+   */
+  async updateSummary(id: string, userId: string, contextSummary: string | null | undefined) {
+    const session = await this.prisma.session.findUnique({
+      where: { id },
+      select: { id: true, userId: true, summaryUpToMessageId: true }
+    });
+    if (!session) throw new BadRequestException('会话不存在');
+    if (session.userId !== userId) throw new ForbiddenException('无权操作该会话');
+    if (this.activeStreams.has(id)) {
+      throw new ConflictException('当前会话正在生成回复，暂不可编辑摘要');
+    }
+    const trimmed = contextSummary?.trim() || null;
+    if (trimmed && Array.from(trimmed).length > SESSION_SUMMARY_MAX_LENGTH) {
+      throw new BadRequestException(`摘要不能超过 ${SESSION_SUMMARY_MAX_LENGTH} 字`);
+    }
+    if (trimmed && session.summaryUpToMessageId == null) {
+      throw new BadRequestException('会话尚无压缩摘要锚点，请先压缩早期对话');
+    }
+    return this.prisma.session.update({
+      where: { id },
+      data: trimmed ? { contextSummary: trimmed } : { contextSummary: null, summaryUpToMessageId: null },
+      select: SESSION_ITEM_SELECT
+    });
   }
 
   /** 更新会话系统提示词；传 null 或空字符串表示清除。 */

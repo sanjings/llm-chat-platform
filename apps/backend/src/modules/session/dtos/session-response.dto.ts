@@ -24,6 +24,20 @@ export class SessionItemDto {
 
   @ApiPropertyOptional({
     type: String,
+    nullable: true,
+    description: '长对话压缩后的上下文摘要，上限 4000 字'
+  })
+  contextSummary?: string | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    description: '摘要已覆盖的最后一条历史消息 ID；非空表示摘要生效'
+  })
+  summaryUpToMessageId?: number | null;
+
+  @ApiPropertyOptional({
+    type: String,
     format: 'date-time',
     nullable: true,
     description: '会话置顶时间；非空表示已置顶，列表内置顶项按此时间倒序排列'
@@ -78,6 +92,20 @@ export class SessionMessageDto {
     description: '实际生成该条助手消息的模型标识；用户消息与存量历史为 NULL'
   })
   modelId?: string | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    description: '上游返回的输入 token 数；未返回 usage 的助手消息与用户消息为 NULL'
+  })
+  promptTokens?: number | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    description: '上游返回的输出 token 数；未返回 usage 的助手消息与用户消息为 NULL'
+  })
+  completionTokens?: number | null;
 
   @ApiProperty({ type: String, format: 'date-time' })
   createTime: Date;

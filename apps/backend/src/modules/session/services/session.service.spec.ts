@@ -326,3 +326,108 @@ describe('SessionService.updateModel 会话内切换模型', () => {
     expect(update).not.toHaveBeenCalled();
   });
 });
+
+describe('SessionService.updateSummary 摘要编辑与清除', () => {
+  let findUnique: jest.Mock;
+  let update: jest.Mock;
+  let activeStreams: ActiveStreamRegistry;
+  let service: SessionService;
+
+  beforeEach(() => {
+    findUnique = jest.fn();
+    update = jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+      ...rows[0],
+      summaryUpToMessageId: 12,
+      contextSummary: null,
+      ...data
+    }));
+    activeStreams = new ActiveStreamRegistry();
+    service = new SessionService({ session: { findUnique, update } } as never, activeStreams);
+  });
+
+  it('updates a non-empty summary while keeping the existing anchor', async () => {
+    findUnique.mockResolvedValue({ id: 's1', userId: 'user-1', summaryUpToMessageId: 12 });
+
+    const result = await service.updateSummary('s1', 'user-1', '  新的摘要  ');
+
+    expect(findUnique).toHaveBeenCalledWith({
+      where: { id: 's1' },
+      select: { id: true, userId: true, summaryUpToMessageId: true }
+    });
+    expect(update).toHaveBeenCalledWith({
+      where: { id: 's1' },
+      data: { contextSummary: '新的摘要' },
+      select: expect.objectContaining({ contextSummary: true, summaryUpToMessageId: true })
+    });
+    expect(result.contextSummary).toBe('新的摘要');
+    expect(result.summaryUpToMessageId).toBe(12);
+  });
+
+  it('clears contextSummary and anchor for empty string, null, or undefined', async () => {
+    findUnique.mockResolvedValue({ id: 's1', userId: 'user-1', summaryUpToMessageId: 12 });
+
+    await service.updateSummary('s1', 'user-1', '   ');
+    await service.updateSummary('s1', 'user-1', null);
+    await service.updateSummary('s1', 'user-1', undefined);
+
+    for (const call of update.mock.calls) {
+      expect(call[0].data).toEqual({ contextSummary: null, summaryUpToMessageId: null });
+      expect(call[0].select).toEqual(expect.objectContaining({ contextSummary: true, summaryUpToMessageId: true }));
+    }
+    expect(update).toHaveBeenCalledTimes(3);
+  });
+
+  it('rejects a non-empty summary without an anchor and over 4000 characters', async () => {
+    findUnique.mockResolvedValue({ id: 's1', userId: 'user-1', summaryUpToMessageId: null });
+    await expect(service.updateSummary('s1', 'user-1', '摘要')).rejects.toBeInstanceOf(BadRequestException);
+    expect(update).not.toHaveBeenCalled();
+
+    findUnique.mockResolvedValue({ id: 's1', userId: 'user-1', summaryUpToMessageId: 12 });
+    await expect(service.updateSummary('s1', 'user-1', '摘'.repeat(4001))).rejects.toBeInstanceOf(BadRequestException);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('rejects editing while streaming, for missing sessions, and cross-user sessions', async () => {
+    findUnique.mockResolvedValueOnce({ id: 's1', userId: 'user-1', summaryUpToMessageId: 12 });
+    activeStreams.set('s1', { userId: 'user-1', cancel: jest.fn(async () => undefined) });
+    await expect(service.updateSummary('s1', 'user-1', '摘要')).rejects.toBeInstanceOf(ConflictException);
+    expect(update).not.toHaveBeenCalled();
+
+    activeStreams.clear();
+    findUnique.mockResolvedValueOnce(null);
+    await expect(service.updateSummary('missing', 'user-1', '摘要')).rejects.toBeInstanceOf(BadRequestException);
+
+    findUnique.mockResolvedValueOnce({ id: 's2', userId: 'user-2', summaryUpToMessageId: 12 });
+    await expect(service.updateSummary('s2', 'user-1', '摘要')).rejects.toBeInstanceOf(ForbiddenException);
+    expect(update).not.toHaveBeenCalled();
+  });
+});
+
+describe('SessionService.findSessionForChat 摘要字段', () => {
+  it('returns llmModelId, systemPrompt, contextSummary and summaryUpToMessageId', async () => {
+    const findFirst = jest.fn().mockResolvedValue({
+      llmModelId: 'qwen3.8-flash',
+      systemPrompt: '预设',
+      contextSummary: '摘要',
+      summaryUpToMessageId: 8
+    });
+    const service = new SessionService({ session: { findFirst } } as never, new ActiveStreamRegistry());
+
+    await expect(service.findSessionForChat('user-1', 'session-1')).resolves.toEqual({
+      llmModelId: 'qwen3.8-flash',
+      systemPrompt: '预设',
+      contextSummary: '摘要',
+      summaryUpToMessageId: 8
+    });
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { id: 'session-1', userId: 'user-1' },
+      select: { llmModelId: true, systemPrompt: true, contextSummary: true, summaryUpToMessageId: true }
+    });
+  });
+
+  it('returns null when the session does not belong to the user', async () => {
+    const findFirst = jest.fn().mockResolvedValue(null);
+    const service = new SessionService({ session: { findFirst } } as never, new ActiveStreamRegistry());
+    await expect(service.findSessionForChat('user-1', 'session-x')).resolves.toBeNull();
+  });
+});

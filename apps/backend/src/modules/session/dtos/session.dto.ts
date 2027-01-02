@@ -59,6 +59,17 @@ export class UpdateSessionSystemPromptDto {
   systemPrompt?: string | null;
 }
 
+export class UpdateSessionSummaryDto {
+  @ApiPropertyOptional({
+    nullable: true,
+    description: '会话上下文摘要，传空或 null 同时清除摘要锚点，上限 4000 字'
+  })
+  @IsOptional()
+  @IsString({ message: '摘要须为字符串' })
+  @MaxLength(4000, { message: '摘要不能超过 4000 字' })
+  contextSummary?: string | null;
+}
+
 export class UpdateSessionModelDto {
   @ApiProperty({ example: 'qwen3.8-flash', description: '目标模型 ID，须在当前用户可用的可选模型列表中' })
   @IsNotEmpty({ message: '模型不能为空' })

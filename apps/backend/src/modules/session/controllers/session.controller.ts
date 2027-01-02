@@ -17,6 +17,7 @@ import {
   SessionDto,
   SessionListQueryDto,
   UpdateSessionModelDto,
+  UpdateSessionSummaryDto,
   UpdateSessionSystemPromptDto
 } from '../dtos/session.dto';
 import {
@@ -147,6 +148,14 @@ export class SessionController {
   @ApiOkResponse({ description: '更新成功', type: SessionItemDto })
   async updatePin(@Param('id') id: string, @Body() body: PinSessionDto, @CurrentUser() user: JwtPayload) {
     return this.sessionService.updatePin(id, user.sub, body.pinned);
+  }
+
+  @Put(':id/summary')
+  @ApiOperation({ summary: '编辑或清除会话上下文摘要（空串/null 同时清锚点；无锚点禁写非空摘要；流中 409）' })
+  @ApiBody({ type: UpdateSessionSummaryDto })
+  @ApiOkResponse({ description: '更新成功', type: SessionItemDto })
+  async updateSummary(@Param('id') id: string, @Body() body: UpdateSessionSummaryDto, @CurrentUser() user: JwtPayload) {
+    return this.sessionService.updateSummary(id, user.sub, body.contextSummary ?? null);
   }
 
   @Post('batch-delete')
