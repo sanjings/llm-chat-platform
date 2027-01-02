@@ -1,11 +1,12 @@
 import { requestAuthLogin, requestAuthRegisterLogin } from '@/services/swagger/auth';
 import { requestAuthConfig } from '@/services/api/auth';
+import { PlayCircleOutlined } from '@ant-design/icons';
 import { App as AntdApp, Button, Form, Input, Segmented, Typography } from 'antd';
 import axios from 'axios';
 import { useEffect, useState } from 'react';
 import { LoginMode } from './constant';
 import { phoneReg } from '@/constants/reg';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ApiResponseCode } from '@/services/request';
 import ThemeSwitch from '@/components/ThemeSwitch';
 import { useUserStore } from '@/store/user';
@@ -125,6 +126,12 @@ export default function LoginPage() {
             {registering ? '注册并登录' : '登录'}
           </Button>
         </Form>
+        <div className="auth-card__demo">
+          <Link to="/demo" className="auth-card__demo-entry">
+            <PlayCircleOutlined />
+            <span>免登录体验演示</span>
+          </Link>
+        </div>
       </div>
     </div>
   );

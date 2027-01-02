@@ -16,6 +16,17 @@ export const JSON_BODY_LIMIT = '1mb';
 export const JSON_BODY_LIMIT_BYTES = 1024 * 1024;
 
 /**
+ * 解析反向代理信任跳数，传给 Express trust proxy（禁止 true/false 之类布尔值）。
+ * 仅接受非负安全整数；空值、非法值或布尔字符串回退默认 1 跳。
+ */
+export const parseTrustProxyHops = (raw: string | undefined): number => {
+  const text = raw?.trim();
+  if (!text || !/^\d+$/.test(text)) return 1;
+  const hops = Number(text);
+  return Number.isSafeInteger(hops) && hops >= 0 ? hops : 1;
+};
+
+/**
  * 创建 HTTP 应用，并一次性注册与 main.ts 相同的 body parser 配置。
  * 必须先关闭 Nest 默认解析器，否则默认 100kb 的 express.json() 会先返回 413，
  * 后面的高上限解析器根本轮不到执行。
@@ -29,6 +40,7 @@ export async function createHttpApp(module: Type<unknown>): Promise<NestExpressA
 
 export function configureHttpApp(app: NestExpressApplication): void {
   app.setGlobalPrefix('api');
+  app.set('trust proxy', parseTrustProxyHops(process.env.TRUST_PROXY_HOPS ?? '1'));
 
   app.enableCors();
 

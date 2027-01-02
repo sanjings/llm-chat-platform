@@ -1,7 +1,7 @@
 import { Body, Controller, Module, Post } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
-import { JSON_BODY_LIMIT_BYTES, configureHttpApp, createHttpApp } from './http-app';
+import { JSON_BODY_LIMIT_BYTES, configureHttpApp, createHttpApp, parseTrustProxyHops } from './http-app';
 
 /** NestJS 11 platform-express 默认 body-parser 上限：100 * 1024 字节。 */
 const OLD_DEFAULT_BODY_LIMIT_BYTES = 100 * 1024;
@@ -159,5 +159,48 @@ describe('HTTP request body limit', () => {
 
     expect(handlerCalls).toBe(0);
     expect(lastBody).toBeUndefined();
+  });
+});
+
+describe('trust proxy hops parsing', () => {
+  const savedHops = process.env.TRUST_PROXY_HOPS;
+
+  afterEach(() => {
+    if (savedHops === undefined) delete process.env.TRUST_PROXY_HOPS;
+    else process.env.TRUST_PROXY_HOPS = savedHops;
+  });
+
+  it('accepts only non-negative safe integer hops and never returns boolean true', () => {
+    expect(parseTrustProxyHops('1')).toBe(1);
+    expect(parseTrustProxyHops(' 2 ')).toBe(2);
+    expect(parseTrustProxyHops('0')).toBe(0);
+    expect(parseTrustProxyHops('true')).toBe(1);
+    expect(parseTrustProxyHops('false')).toBe(1);
+    expect(parseTrustProxyHops('')).toBe(1);
+    expect(parseTrustProxyHops(undefined)).toBe(1);
+    expect(parseTrustProxyHops('-1')).toBe(1);
+    expect(parseTrustProxyHops('1.5')).toBe(1);
+    expect(parseTrustProxyHops('abc')).toBe(1);
+    expect(parseTrustProxyHops('9'.repeat(309))).toBe(1);
+    expect(parseTrustProxyHops(String(Number.MAX_SAFE_INTEGER + 1))).toBe(1);
+  });
+
+  it('configures express trust proxy with a numeric hop count from TRUST_PROXY_HOPS', async () => {
+    process.env.TRUST_PROXY_HOPS = '2';
+    const numericApp = await createHttpApp(ProbeModule);
+    numericApp.useLogger(false);
+    configureHttpApp(numericApp);
+    await numericApp.init();
+    expect(numericApp.getHttpAdapter().getInstance().get('trust proxy')).toBe(2);
+
+    process.env.TRUST_PROXY_HOPS = 'true';
+    const invalidApp = await createHttpApp(ProbeModule);
+    invalidApp.useLogger(false);
+    configureHttpApp(invalidApp);
+    await invalidApp.init();
+    expect(invalidApp.getHttpAdapter().getInstance().get('trust proxy')).toBe(1);
+
+    await numericApp.close();
+    await invalidApp.close();
   });
 });

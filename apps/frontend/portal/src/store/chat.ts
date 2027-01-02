@@ -1,7 +1,7 @@
 import { message } from 'antd';
 import { create } from 'zustand';
 import { CANCEL_STREAM_GRACE_MS, ChatRequestError, requestCancelChatStream, requestChat } from '@/services/api/chat';
-import { ChatStreamError } from '@/utils/stream';
+import { ChatStreamError, type StreamUsage } from '@/utils/stream';
 import { appendQuotaNotice, isQuotaExhausted, QUOTA_EXHAUSTED_CODE } from '@/utils/quotaExhausted';
 import {
   isInvalidApiKey,
@@ -42,6 +42,10 @@ export type Message = PartialKey<
   reasoning?: string | null;
   /** 生成该条助手回复的模型 ID；历史存量消息可能为空。 */
   modelId?: string | null;
+  /** 上游返回的输入 token 数；未返回 usage 的助手消息与用户消息为 null。 */
+  promptTokens?: number | null;
+  /** 上游返回的输出 token 数；未返回 usage 的助手消息与用户消息为 null。 */
+  completionTokens?: number | null;
 };
 
 export const DRAFT_SESSION_KEY = '__draft__';
@@ -309,10 +313,19 @@ export const useChatStore = create<ChatState>()((set, get) => {
         if (res.code !== ApiResponseCode.SUCCESS) return;
 
         const list = (res.data.list || []).map((msg) => {
-          const reasoning = (msg as { reasoning?: string | null }).reasoning;
+          const record = msg as typeof msg & {
+            reasoning?: string | null;
+            modelId?: string | null;
+            promptTokens?: number | null;
+            completionTokens?: number | null;
+          };
+          const reasoning = record.reasoning;
           return {
             ...msg,
             ...(typeof reasoning === 'string' && reasoning ? { reasoning } : {}),
+            ...(typeof record.modelId === 'string' && record.modelId ? { modelId: record.modelId } : {}),
+            ...(typeof record.promptTokens === 'number' ? { promptTokens: record.promptTokens } : {}),
+            ...(typeof record.completionTokens === 'number' ? { completionTokens: record.completionTokens } : {}),
             localId: String(msg.id || createLocalId())
           };
         });
@@ -476,6 +489,32 @@ export const useChatStore = create<ChatState>()((set, get) => {
         rafIds.set(sessionKey, rafId);
       };
 
+      const attachUsage = (usage: StreamUsage) => {
+        set((state) => {
+          const prev = state.messagesBySession[sessionKey] || [];
+          let changed = false;
+          const next = prev.map((msg) => {
+            if (msg.role === 'assistant' && msg.requestId === requestId) {
+              changed = true;
+              return {
+                ...msg,
+                promptTokens: usage.promptTokens,
+                completionTokens: usage.completionTokens
+              };
+            }
+            return msg;
+          });
+          if (!changed) return state;
+          return {
+            ...state,
+            messagesBySession: {
+              ...state.messagesBySession,
+              [sessionKey]: next
+            }
+          };
+        });
+      };
+
       /** 停止或失败后，没有正文/思考的占位气泡不应留在界面上。 */
       const removeEmptyAssistant = () => {
         set((state) => {
@@ -530,6 +569,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
           regenerateAssistantMessageId,
           systemPrompt,
           ...(typeof options?.enableThinking === 'boolean' ? { enableThinking: options.enableThinking } : {}),
+          onUsage: attachUsage,
           // 响应头一到就登记后端会话 ID：停止按钮的协作取消要用。
           onSessionId: (createdId) => streamBackendSessionIds.set(sessionKey, createdId)
         });

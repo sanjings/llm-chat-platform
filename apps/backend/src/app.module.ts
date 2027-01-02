@@ -4,6 +4,7 @@ import { ConfigModule } from '@nestjs/config';
 import { ChatModule } from './modules/chat/chat.module';
 import { SessionModule } from './modules/session/session.module';
 import { PromptPresetModule } from './modules/prompt-preset/prompt-preset.module';
+import { ShareModule } from './modules/share/share.module';
 import { PrismaModule } from './infrastructure/database/prisma.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { UserModule } from './modules/user/user.module';
@@ -26,6 +27,7 @@ import { RedisModule } from './infrastructure/redis/redis.module';
     UserModule,
     SessionModule,
     PromptPresetModule,
+    ShareModule,
     ChatModule
   ],
   providers: [

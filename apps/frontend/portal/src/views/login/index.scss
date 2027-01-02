@@ -32,4 +32,27 @@
     align-items: center;
     min-width: 0;
   }
+
+  &__demo {
+    padding-top: 4px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  &__demo-entry {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    padding: 8px 10px;
+    font-size: 13px;
+    color: var(--text-secondary);
+    text-decoration: none;
+    border-radius: 8px;
+
+    &:hover {
+      color: var(--app-text);
+      background: var(--surface-hover);
+    }
+  }
 }

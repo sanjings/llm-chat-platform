@@ -10,6 +10,11 @@ description: Implement and debug backend SSE chat streaming behavior in this rep
 - `apps/backend/src/modules/chat/controllers/chat.controller.ts`
 - `apps/backend/src/modules/chat/controllers/chat.controller.spec.ts`
 - `apps/backend/src/modules/chat/services/chat.services.ts`
+- `apps/backend/src/modules/chat/services/chat.services.spec.ts`
+- `apps/backend/src/modules/chat/utils/chat-compress.ts`
+- `apps/backend/src/modules/chat/utils/chat-compress.spec.ts`
+- `apps/backend/src/common/utils/file-block-sanitize.ts`
+- `apps/backend/src/modules/session/controllers/session.controller.ts`
 - `apps/backend/src/modules/chat/dtos/chat.dto.ts`
 - `apps/backend/src/modules/chat/utils/active-stream-registry.ts`
 - `apps/backend/src/modules/chat/utils/assistant-sse.ts`
@@ -48,6 +53,22 @@ description: Implement and debug backend SSE chat streaming behavior in this rep
     - `unsupported`: never send thinking fields, `max_tokens = 8192`.
     - `always`: force thinking on (ignore `enableThinking: false`); DashScope `max_tokens = 16384`, DeepSeek `max_tokens = 65536`.
     - `optional`: default on; on uses the same enabled params/tokens as `always`, off sends DashScope `enable_thinking: false` or DeepSeek `thinking: { type: 'disabled' }` with `max_tokens = 8192`. `LLM_MAX_TOKENS` still overrides `max_tokens`.
+16. SSE usage:
+    - `buildProviderChatBody` includes `stream_options: { include_usage: true }` by default; `LLM_INCLUDE_USAGE=false` disables it immediately at call time.
+    - `openProviderStream` retries exactly once without `stream_options` only when upstream returns HTTP 400 and the error body contains `stream_options` or `include_usage`.
+    - `assistant-sse` parses a trailing `usage` frame only when `prompt_tokens` and `completion_tokens` are both non-negative safe integers and at least one is `> 0`; invalid/missing frames keep `usage` undefined (`NULL` in DB) and never fail the stream.
+    - Pass `sseState.usage ?? null` to `saveAssistantMsg` / `commitRewrite`; assistant rows persist `promptTokens` / `completionTokens`, user rows and no-usage history stay `NULL`.
+17. Context summary authority:
+    - `SessionService.findSessionForChat` returns `{ llmModelId, systemPrompt, contextSummary, summaryUpToMessageId }`.
+    - When `contextSummary` is non-empty and `summaryUpToMessageId` is a positive integer, `chatStream` ignores client-sent pre-anchor history and queries DB messages with `id > summaryUpToMessageId` (`loadSummaryContextMessages`), then assembles `markdownSystemPrompt` → `effectiveSystemPrompt` → summary system message → post-anchor DB messages → current user turn, before applying the normal context budget.
+    - For rewrites with an anchor after the summary anchor: edit queries `id > anchor && id < editedMessageId`, regenerate finds the latest prior USER prompt and queries `id > anchor && id < promptId`, then appends the current user content.
+    - A rewrite whose `anchorId <= summaryUpToMessageId` does NOT inject the old summary; `commitRewrite` runs `session.updateMany({ where: { id, summaryUpToMessageId: { gte: anchorId } }, data: { contextSummary: null, summaryUpToMessageId: null } })` inside the same `$transaction` so a failure rolls back and keeps the summary.
+18. `POST /api/chat/compress` (`ChatController`):
+    - Validate session ownership first, then reserve the synchronous `ActiveStreamRegistry` placeholder entry before awaiting work and release it in `finally`; an existing active entry returns 409.
+    - `ChatService.compressSessionSummary`: requires >= 6 persisted messages, keeps latest 4 (`newAnchorId = messages[len-5].id`), rejects `oldAnchorId >= newAnchorId`; incremental transcript includes old summary + messages `(oldAnchorId, newAnchorId]`; strips `<<<FILE` blocks to `[文件：name]` summaries and caps input at 40,000 chars (`chat-compress.ts`).
+    - Provider request is non-streaming, disables optional thinking (`enable_thinking: false` / `thinking.type: 'disabled'`), caps `max_tokens <= 4096`, timeout 60s; stores only `choices[0].message.content` trimmed/truncated to 4,000 chars. Failures do not overwrite existing summary.
+19. `PUT /api/session/:id/summary` (`SessionController`, `UpdateSessionSummaryDto.contextSummary`): `@MaxLength(4000)`; empty/null also clears `summaryUpToMessageId`; non-empty requires an existing anchor (`400` otherwise); streaming returns 409; missing session 400, cross-user 403.
+20. Session/message DTOs expose `contextSummary`, `summaryUpToMessageId` on session items and `promptTokens`, `completionTokens` on message items. File protocol sanitization for compress/share lives in `src/common/utils/file-block-sanitize.ts`.
 
 ## Workflow
 
@@ -92,6 +113,12 @@ description: Implement and debug backend SSE chat streaming behavior in this rep
 - New provider/model mapping bypasses active-stream concurrency guard or overwrites `Session.llmModelId` on failed auth/open.
 - Assistant `Message.modelId` missing, wrong model recorded after switch/rewrite, or `USER` rows getting a `modelId`.
 - Thinking parameters sent to `unsupported` models, forced-off for `always`, or mismatched `max_tokens` (for example 65536 when DeepSeek thinking is disabled).
+- Sending `stream_options` when `LLM_INCLUDE_USAGE=false`, retrying it more than once or on non-400/unrelated errors, or failing the stream when usage is absent/invalid.
+- Persisting fake zero usage, negative/fractional/unsafe token counts, or token counts on user messages.
+- Resending client-sent pre-anchor history when a summary is active, or injecting the old summary for a rewrite whose anchor is at/before `summaryUpToMessageId`.
+- Clearing summary/anchor outside the `commitRewrite` transaction (failed rewrite must keep the summary).
+- Compress reusing an existing active stream entry, compressing fewer than 6 messages, advancing anchored messages (keeping fewer than 4), leaking `<<<FILE` raw content into the prompt, exceeding 40,000 input chars or 4,096 `max_tokens`, or overwriting the old summary on failure.
+- `PUT /summary` accepting a non-empty summary without an anchor, skipping the streaming 409 check, or letting another user edit a session summary.
 
 ## Regression Checklist
 
@@ -112,5 +139,5 @@ description: Implement and debug backend SSE chat streaming behavior in this rep
 ## Verification
 
 - `pnpm --filter @llm-chat-platform/backend run tsc`
-- Targeted: `pnpm --filter @llm-chat-platform/backend run test -- chat.controller.spec.ts assistant-sse.spec.ts`
+- Targeted: `pnpm --filter @llm-chat-platform/backend run test -- chat.controller.spec.ts assistant-sse.spec.ts chat.services.spec.ts chat-compress.spec.ts session.service.spec.ts`
 - Optional targeted check: `/chat/stream` manual call with both providers if environment supports it.

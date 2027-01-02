@@ -8,7 +8,7 @@ import {
   StopOutlined,
   SwapOutlined
 } from '@ant-design/icons';
-import { App as AntdApp, Button, Dropdown, Modal, type MenuProps } from 'antd';
+import { App as AntdApp, Button, Dropdown, Modal, Tooltip, type MenuProps } from 'antd';
 import { memo, useEffect, useRef, useState } from 'react';
 import Markdown from '@/components/Markdown';
 import { useAppStore, selectResolvedTheme } from '@/store/app';
@@ -16,6 +16,7 @@ import { stripMarkdownToPlainText, truncateForShareCard } from '@/utils/plainTex
 import { ResponseFormatType } from '@/constants/chat';
 import { DRAFT_SESSION_KEY, useChatStore, type Message } from '@/store/chat';
 import { copyTextToClipboard } from '@/utils/codeBlock';
+import { formatTokenSplit, formatTokenTotal, resolveMessageUsage } from '@/utils/contextBudget';
 import { parseFileBlocks, extLabel, formatSize } from '@/utils/fileContext';
 import {
   isPersistedMessageId,
@@ -107,6 +108,8 @@ const MsgItem = ({
   onGoSettings,
   systemPrompt,
   hasFollowing = false,
+  summaryUpToMessageId,
+  onSummaryCleared,
   onSessionCreated,
   onSessionUpdated
 }: {
@@ -121,6 +124,8 @@ const MsgItem = ({
   onGoSettings?: () => void;
   systemPrompt?: string | null;
   hasFollowing?: boolean;
+  summaryUpToMessageId?: number | null;
+  onSummaryCleared?: () => void;
   onSessionCreated?: (sessionId: string) => void;
   onSessionUpdated?: () => void;
 }) => {
@@ -163,8 +168,27 @@ const MsgItem = ({
   const anyAvailable = modelList.some((item) => item.available);
   const otherAvail = getAlternativeModels(modelList, failedModelId);
   const modelTag = !isUser && !generating ? msg.modelId?.trim() || fallbackModelId?.trim() || null : null;
+  const usage = !isUser && !generating ? resolveMessageUsage(msg) : null;
+  const inSummaryRange =
+    isPersistedMessageId(msg.id) && isPersistedMessageId(summaryUpToMessageId) && msg.id <= summaryUpToMessageId;
   const retryDisabled = busy || !anyAvailable;
   const thinkingOption = typeof thinkingEnabled === 'boolean' ? { enableThinking: thinkingEnabled } : {};
+
+  const handleRewriteSessionUpdated = () => {
+    if (inSummaryRange) {
+      onSummaryCleared?.();
+      antdMessage.info('已修改摘要覆盖范围内的早期消息，失效摘要已自动清空');
+    }
+    onSessionUpdated?.();
+  };
+
+  const handleRewriteModelSwitched = (nextModelId: string) => {
+    if (inSummaryRange) {
+      onSummaryCleared?.();
+      antdMessage.info('已修改摘要覆盖范围内的早期消息，失效摘要已自动清空');
+    }
+    onModelSwitched?.(nextModelId);
+  };
 
   const startEdit = () => {
     setDraft(msg.content || '');
@@ -178,7 +202,7 @@ const MsgItem = ({
     try {
       await sendMessage(sessionId, draft, modelId, ResponseFormatType.MARKDOWN, {
         editUserMessageId: msg.id,
-        onSessionUpdated,
+        onSessionUpdated: inSummaryRange ? handleRewriteSessionUpdated : onSessionUpdated,
         ...thinkingOption
       });
     } finally {
@@ -192,7 +216,7 @@ const MsgItem = ({
     try {
       await sendMessage(sessionId, '', modelId, ResponseFormatType.MARKDOWN, {
         regenerateAssistantMessageId: msg.id,
-        onSessionUpdated,
+        onSessionUpdated: inSummaryRange ? handleRewriteSessionUpdated : onSessionUpdated,
         ...thinkingOption
       });
     } finally {
@@ -213,8 +237,8 @@ const MsgItem = ({
           {
             regenerateAssistantMessageId: msg.id,
             onSessionCreated,
-            onSessionUpdated,
-            onModelSwitched,
+            onSessionUpdated: inSummaryRange ? handleRewriteSessionUpdated : onSessionUpdated,
+            onModelSwitched: inSummaryRange ? handleRewriteModelSwitched : onModelSwitched,
             ...thinkingOption
           },
           systemPrompt ?? undefined
@@ -278,8 +302,8 @@ const MsgItem = ({
           {
             regenerateAssistantMessageId: msg.id,
             onSessionCreated,
-            onSessionUpdated,
-            onModelSwitched,
+            onSessionUpdated: inSummaryRange ? handleRewriteSessionUpdated : onSessionUpdated,
+            onModelSwitched: inSummaryRange ? handleRewriteModelSwitched : onModelSwitched,
             ...thinkingOption
           },
           systemPrompt ?? undefined
@@ -452,6 +476,9 @@ const MsgItem = ({
         {isEditing ? (
           <>
             <div className="message-item__status">编辑中</div>
+            {inSummaryRange ? (
+              <div className="message-item__summary-hint">该消息位于摘要覆盖范围内，编辑并发送后将自动清空失效摘要</div>
+            ) : null}
             <textarea
               className="message-item__editor"
               value={draft}
@@ -513,12 +540,16 @@ const MsgItem = ({
             )}
             {canEdit ? (
               <div className="message-item__actions">
-                <button type="button" className="message-item__action" onClick={startEdit}>
-                  编辑
-                </button>
+                <Tooltip
+                  title={inSummaryRange ? '编辑摘要覆盖范围内的早期消息后，将自动清空失效摘要' : undefined}
+                  trigger={['hover', 'focus']}>
+                  <button type="button" className="message-item__action" onClick={startEdit}>
+                    编辑
+                  </button>
+                </Tooltip>
               </div>
             ) : null}
-            {!isUser && !generating && (canCopyAssistant || canRegenerate || isFailedMessage || modelTag) ? (
+            {!isUser && !generating && (canCopyAssistant || canRegenerate || isFailedMessage || modelTag || usage) ? (
               <div className="message-item__actions message-item__actions--assistant">
                 {canCopyAssistant ? (
                   <button
@@ -614,6 +645,18 @@ const MsgItem = ({
                   <span className="msg-model-tag" title="生成模型">
                     {modelTag}
                   </span>
+                ) : null}
+                {usage ? (
+                  <Tooltip
+                    title={formatTokenSplit(usage.promptTokens, usage.completionTokens)}
+                    trigger={['hover', 'focus']}>
+                    <span
+                      className={`msg-token-tag tabular${modelTag ? '' : ' msg-token-tag--end'}`}
+                      tabIndex={0}
+                      aria-label={`本回复用量 ${formatTokenTotal(usage.total)}，${formatTokenSplit(usage.promptTokens, usage.completionTokens)}`}>
+                      {formatTokenTotal(usage.total)}
+                    </span>
+                  </Tooltip>
                 ) : null}
               </div>
             ) : null}

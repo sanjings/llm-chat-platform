@@ -10,6 +10,8 @@ export type RewriteMessage = {
   requestId?: string;
   reasoning?: string | null;
   modelId?: string | null;
+  promptTokens?: number | null;
+  completionTokens?: number | null;
 };
 
 export const REGENERATE_EARLIER_CONFIRM_CONTENT = '重新生成该条回复将删除其后的所有对话内容，是否继续？';
@@ -166,9 +168,20 @@ const shareGeneratedPrefix = (left: string, right: string) => {
   return n > 0 && left.slice(0, n) === right.slice(0, n);
 };
 
+const mergeTokenCount = (
+  serverValue: number | null | undefined,
+  localValue: number | null | undefined
+): number | null | undefined => {
+  if (typeof serverValue === 'number' && Number.isSafeInteger(serverValue) && serverValue >= 0) return serverValue;
+  if (typeof localValue === 'number' && Number.isSafeInteger(localValue) && localValue >= 0) return localValue;
+  if (localValue !== undefined) return localValue;
+  return serverValue;
+};
+
 /**
  * 从列表尾部起，把服务端已落库的 id 补到本地气泡上，不丢弃本地更早的消息。
  * 流被中途停止时，本地与落库正文长度可能不同，允许前缀相同。
+ * 同时合并服务端落库的 promptTokens / completionTokens，服务端缺失时保留本地 usage。
  */
 export function assignPersistedMessageIds<T extends RewriteMessage>(local: T[], server: T[]): T[] {
   const next = [...local];
@@ -187,13 +200,17 @@ export function assignPersistedMessageIds<T extends RewriteMessage>(local: T[], 
     if (localText && serverText && localText !== serverText && !shareGeneratedPrefix(localText, serverText)) {
       break;
     }
+    const promptTokens = mergeTokenCount(srv.promptTokens, loc.promptTokens);
+    const completionTokens = mergeTokenCount(srv.completionTokens, loc.completionTokens);
     next[li] = {
       ...loc,
       id: srv.id,
       sessionId: srv.sessionId ?? loc.sessionId,
       createTime: srv.createTime ?? loc.createTime,
       reasoning: loc.reasoning ?? srv.reasoning,
-      modelId: srv.modelId ?? loc.modelId
+      modelId: srv.modelId ?? loc.modelId,
+      ...(promptTokens !== undefined ? { promptTokens } : {}),
+      ...(completionTokens !== undefined ? { completionTokens } : {})
     };
     si -= 1;
   }

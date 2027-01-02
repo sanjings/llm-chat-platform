@@ -6,6 +6,10 @@ export type SessionItem = RequestSessionListResponse['list'][number] & {
   pinnedAt?: string | null;
   /** 会话系统提示词；空表示未设置 */
   systemPrompt?: string | null;
+  /** 长对话压缩后的上下文摘要，上限 4000 字 */
+  contextSummary?: string | null;
+  /** 摘要已覆盖的最后一条历史消息 ID；非空表示摘要生效 */
+  summaryUpToMessageId?: number | null;
   /** 所属分组 ID；空表示未分组 */
   groupId?: string | null;
 };
@@ -13,6 +17,10 @@ export type SessionItem = RequestSessionListResponse['list'][number] & {
 /** 更新会话系统提示词（传空或 null 清除）。 */
 export const requestSessionUpdateSystemPrompt = (id: string, systemPrompt: string | null) =>
   requestPost<SessionItem>('/api/session/system-prompt/update', { id, systemPrompt });
+
+/** 编辑或清除会话上下文摘要（传空或 null 同时清锚点；流式生成中会被服务端拒绝）。 */
+export const requestSessionUpdateSummary = (id: string, contextSummary: string | null) =>
+  requestPut<SessionItem>(`/api/session/${encodeURIComponent(id)}/summary`, { contextSummary });
 
 /** 切换会话绑定的模型（仅对后续新消息、编辑重发、重新生成生效；流式进行中不可切换）。 */
 export const requestSessionUpdateModel = (id: string, modelId: string) =>

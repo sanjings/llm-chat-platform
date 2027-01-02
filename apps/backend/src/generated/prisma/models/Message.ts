@@ -28,10 +28,14 @@ export type AggregateMessage = {
 
 export type MessageAvgAggregateOutputType = {
   id: number | null
+  promptTokens: number | null
+  completionTokens: number | null
 }
 
 export type MessageSumAggregateOutputType = {
   id: number | null
+  promptTokens: number | null
+  completionTokens: number | null
 }
 
 export type MessageMinAggregateOutputType = {
@@ -41,6 +45,8 @@ export type MessageMinAggregateOutputType = {
   content: string | null
   reasoning: string | null
   modelId: string | null
+  promptTokens: number | null
+  completionTokens: number | null
   createTime: Date | null
 }
 
@@ -51,6 +57,8 @@ export type MessageMaxAggregateOutputType = {
   content: string | null
   reasoning: string | null
   modelId: string | null
+  promptTokens: number | null
+  completionTokens: number | null
   createTime: Date | null
 }
 
@@ -61,6 +69,8 @@ export type MessageCountAggregateOutputType = {
   content: number
   reasoning: number
   modelId: number
+  promptTokens: number
+  completionTokens: number
   createTime: number
   _all: number
 }
@@ -68,10 +78,14 @@ export type MessageCountAggregateOutputType = {
 
 export type MessageAvgAggregateInputType = {
   id?: true
+  promptTokens?: true
+  completionTokens?: true
 }
 
 export type MessageSumAggregateInputType = {
   id?: true
+  promptTokens?: true
+  completionTokens?: true
 }
 
 export type MessageMinAggregateInputType = {
@@ -81,6 +95,8 @@ export type MessageMinAggregateInputType = {
   content?: true
   reasoning?: true
   modelId?: true
+  promptTokens?: true
+  completionTokens?: true
   createTime?: true
 }
 
@@ -91,6 +107,8 @@ export type MessageMaxAggregateInputType = {
   content?: true
   reasoning?: true
   modelId?: true
+  promptTokens?: true
+  completionTokens?: true
   createTime?: true
 }
 
@@ -101,6 +119,8 @@ export type MessageCountAggregateInputType = {
   content?: true
   reasoning?: true
   modelId?: true
+  promptTokens?: true
+  completionTokens?: true
   createTime?: true
   _all?: true
 }
@@ -198,6 +218,8 @@ export type MessageGroupByOutputType = {
   content: string
   reasoning: string | null
   modelId: string | null
+  promptTokens: number | null
+  completionTokens: number | null
   createTime: Date
   _count: MessageCountAggregateOutputType | null
   _avg: MessageAvgAggregateOutputType | null
@@ -231,6 +253,8 @@ export type MessageWhereInput = {
   content?: Prisma.StringFilter<"Message"> | string
   reasoning?: Prisma.StringNullableFilter<"Message"> | string | null
   modelId?: Prisma.StringNullableFilter<"Message"> | string | null
+  promptTokens?: Prisma.IntNullableFilter<"Message"> | number | null
+  completionTokens?: Prisma.IntNullableFilter<"Message"> | number | null
   createTime?: Prisma.DateTimeFilter<"Message"> | Date | string
   session?: Prisma.XOR<Prisma.SessionScalarRelationFilter, Prisma.SessionWhereInput>
 }
@@ -242,6 +266,8 @@ export type MessageOrderByWithRelationInput = {
   content?: Prisma.SortOrder
   reasoning?: Prisma.SortOrderInput | Prisma.SortOrder
   modelId?: Prisma.SortOrderInput | Prisma.SortOrder
+  promptTokens?: Prisma.SortOrderInput | Prisma.SortOrder
+  completionTokens?: Prisma.SortOrderInput | Prisma.SortOrder
   createTime?: Prisma.SortOrder
   session?: Prisma.SessionOrderByWithRelationInput
   _relevance?: Prisma.MessageOrderByRelevanceInput
@@ -257,6 +283,8 @@ export type MessageWhereUniqueInput = Prisma.AtLeast<{
   content?: Prisma.StringFilter<"Message"> | string
   reasoning?: Prisma.StringNullableFilter<"Message"> | string | null
   modelId?: Prisma.StringNullableFilter<"Message"> | string | null
+  promptTokens?: Prisma.IntNullableFilter<"Message"> | number | null
+  completionTokens?: Prisma.IntNullableFilter<"Message"> | number | null
   createTime?: Prisma.DateTimeFilter<"Message"> | Date | string
   session?: Prisma.XOR<Prisma.SessionScalarRelationFilter, Prisma.SessionWhereInput>
 }, "id">
@@ -268,6 +296,8 @@ export type MessageOrderByWithAggregationInput = {
   content?: Prisma.SortOrder
   reasoning?: Prisma.SortOrderInput | Prisma.SortOrder
   modelId?: Prisma.SortOrderInput | Prisma.SortOrder
+  promptTokens?: Prisma.SortOrderInput | Prisma.SortOrder
+  completionTokens?: Prisma.SortOrderInput | Prisma.SortOrder
   createTime?: Prisma.SortOrder
   _count?: Prisma.MessageCountOrderByAggregateInput
   _avg?: Prisma.MessageAvgOrderByAggregateInput
@@ -286,6 +316,8 @@ export type MessageScalarWhereWithAggregatesInput = {
   content?: Prisma.StringWithAggregatesFilter<"Message"> | string
   reasoning?: Prisma.StringNullableWithAggregatesFilter<"Message"> | string | null
   modelId?: Prisma.StringNullableWithAggregatesFilter<"Message"> | string | null
+  promptTokens?: Prisma.IntNullableWithAggregatesFilter<"Message"> | number | null
+  completionTokens?: Prisma.IntNullableWithAggregatesFilter<"Message"> | number | null
   createTime?: Prisma.DateTimeWithAggregatesFilter<"Message"> | Date | string
 }
 
@@ -294,6 +326,8 @@ export type MessageCreateInput = {
   content: string
   reasoning?: string | null
   modelId?: string | null
+  promptTokens?: number | null
+  completionTokens?: number | null
   createTime?: Date | string
   session: Prisma.SessionCreateNestedOneWithoutMessagesInput
 }
@@ -305,6 +339,8 @@ export type MessageUncheckedCreateInput = {
   content: string
   reasoning?: string | null
   modelId?: string | null
+  promptTokens?: number | null
+  completionTokens?: number | null
   createTime?: Date | string
 }
 
@@ -313,6 +349,8 @@ export type MessageUpdateInput = {
   content?: Prisma.StringFieldUpdateOperationsInput | string
   reasoning?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   modelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  promptTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  completionTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   session?: Prisma.SessionUpdateOneRequiredWithoutMessagesNestedInput
 }
@@ -324,6 +362,8 @@ export type MessageUncheckedUpdateInput = {
   content?: Prisma.StringFieldUpdateOperationsInput | string
   reasoning?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   modelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  promptTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  completionTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -334,6 +374,8 @@ export type MessageCreateManyInput = {
   content: string
   reasoning?: string | null
   modelId?: string | null
+  promptTokens?: number | null
+  completionTokens?: number | null
   createTime?: Date | string
 }
 
@@ -342,6 +384,8 @@ export type MessageUpdateManyMutationInput = {
   content?: Prisma.StringFieldUpdateOperationsInput | string
   reasoning?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   modelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  promptTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  completionTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -352,6 +396,8 @@ export type MessageUncheckedUpdateManyInput = {
   content?: Prisma.StringFieldUpdateOperationsInput | string
   reasoning?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   modelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  promptTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  completionTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -378,11 +424,15 @@ export type MessageCountOrderByAggregateInput = {
   content?: Prisma.SortOrder
   reasoning?: Prisma.SortOrder
   modelId?: Prisma.SortOrder
+  promptTokens?: Prisma.SortOrder
+  completionTokens?: Prisma.SortOrder
   createTime?: Prisma.SortOrder
 }
 
 export type MessageAvgOrderByAggregateInput = {
   id?: Prisma.SortOrder
+  promptTokens?: Prisma.SortOrder
+  completionTokens?: Prisma.SortOrder
 }
 
 export type MessageMaxOrderByAggregateInput = {
@@ -392,6 +442,8 @@ export type MessageMaxOrderByAggregateInput = {
   content?: Prisma.SortOrder
   reasoning?: Prisma.SortOrder
   modelId?: Prisma.SortOrder
+  promptTokens?: Prisma.SortOrder
+  completionTokens?: Prisma.SortOrder
   createTime?: Prisma.SortOrder
 }
 
@@ -402,11 +454,15 @@ export type MessageMinOrderByAggregateInput = {
   content?: Prisma.SortOrder
   reasoning?: Prisma.SortOrder
   modelId?: Prisma.SortOrder
+  promptTokens?: Prisma.SortOrder
+  completionTokens?: Prisma.SortOrder
   createTime?: Prisma.SortOrder
 }
 
 export type MessageSumOrderByAggregateInput = {
   id?: Prisma.SortOrder
+  promptTokens?: Prisma.SortOrder
+  completionTokens?: Prisma.SortOrder
 }
 
 export type MessageCreateNestedManyWithoutSessionInput = {
@@ -460,6 +516,8 @@ export type MessageCreateWithoutSessionInput = {
   content: string
   reasoning?: string | null
   modelId?: string | null
+  promptTokens?: number | null
+  completionTokens?: number | null
   createTime?: Date | string
 }
 
@@ -469,6 +527,8 @@ export type MessageUncheckedCreateWithoutSessionInput = {
   content: string
   reasoning?: string | null
   modelId?: string | null
+  promptTokens?: number | null
+  completionTokens?: number | null
   createTime?: Date | string
 }
 
@@ -508,6 +568,8 @@ export type MessageScalarWhereInput = {
   content?: Prisma.StringFilter<"Message"> | string
   reasoning?: Prisma.StringNullableFilter<"Message"> | string | null
   modelId?: Prisma.StringNullableFilter<"Message"> | string | null
+  promptTokens?: Prisma.IntNullableFilter<"Message"> | number | null
+  completionTokens?: Prisma.IntNullableFilter<"Message"> | number | null
   createTime?: Prisma.DateTimeFilter<"Message"> | Date | string
 }
 
@@ -517,6 +579,8 @@ export type MessageCreateManySessionInput = {
   content: string
   reasoning?: string | null
   modelId?: string | null
+  promptTokens?: number | null
+  completionTokens?: number | null
   createTime?: Date | string
 }
 
@@ -525,6 +589,8 @@ export type MessageUpdateWithoutSessionInput = {
   content?: Prisma.StringFieldUpdateOperationsInput | string
   reasoning?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   modelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  promptTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  completionTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -534,6 +600,8 @@ export type MessageUncheckedUpdateWithoutSessionInput = {
   content?: Prisma.StringFieldUpdateOperationsInput | string
   reasoning?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   modelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  promptTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  completionTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -543,6 +611,8 @@ export type MessageUncheckedUpdateManyWithoutSessionInput = {
   content?: Prisma.StringFieldUpdateOperationsInput | string
   reasoning?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   modelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  promptTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  completionTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -555,6 +625,8 @@ export type MessageSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs 
   content?: boolean
   reasoning?: boolean
   modelId?: boolean
+  promptTokens?: boolean
+  completionTokens?: boolean
   createTime?: boolean
   session?: boolean | Prisma.SessionDefaultArgs<ExtArgs>
 }, ExtArgs["result"]["message"]>
@@ -568,10 +640,12 @@ export type MessageSelectScalar = {
   content?: boolean
   reasoning?: boolean
   modelId?: boolean
+  promptTokens?: boolean
+  completionTokens?: boolean
   createTime?: boolean
 }
 
-export type MessageOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "sessionId" | "role" | "content" | "reasoning" | "modelId" | "createTime", ExtArgs["result"]["message"]>
+export type MessageOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "sessionId" | "role" | "content" | "reasoning" | "modelId" | "promptTokens" | "completionTokens" | "createTime", ExtArgs["result"]["message"]>
 export type MessageInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   session?: boolean | Prisma.SessionDefaultArgs<ExtArgs>
 }
@@ -594,6 +668,14 @@ export type $MessagePayload<ExtArgs extends runtime.Types.Extensions.InternalArg
      * * 实际生成该条助手消息的模型标识；用户消息与存量历史为 NULL
      */
     modelId: string | null
+    /**
+     * * 上游返回的输入 token 数；用户消息与未返回 usage 的历史为 NULL
+     */
+    promptTokens: number | null
+    /**
+     * * 上游返回的输出 token 数；用户消息与未返回 usage 的历史为 NULL
+     */
+    completionTokens: number | null
     createTime: Date
   }, ExtArgs["result"]["message"]>
   composites: {}
@@ -971,6 +1053,8 @@ export interface MessageFieldRefs {
   readonly content: Prisma.FieldRef<"Message", 'String'>
   readonly reasoning: Prisma.FieldRef<"Message", 'String'>
   readonly modelId: Prisma.FieldRef<"Message", 'String'>
+  readonly promptTokens: Prisma.FieldRef<"Message", 'Int'>
+  readonly completionTokens: Prisma.FieldRef<"Message", 'Int'>
   readonly createTime: Prisma.FieldRef<"Message", 'DateTime'>
 }
     

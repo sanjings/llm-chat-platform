@@ -1,0 +1,278 @@
+.share-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--app-bg);
+}
+
+.share-header {
+  display: flex;
+  flex-shrink: 0;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 24px;
+  background: var(--surface-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.share-header__brand {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+
+.share-header__logo {
+  flex-shrink: 0;
+  border-radius: 8px;
+}
+
+.share-header__titles {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.share-header__product {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.share-header__title {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--app-text);
+  white-space: nowrap;
+}
+
+.share-header__actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+  align-items: center;
+}
+
+.share-main {
+  flex: 1;
+  padding: 24px 16px 40px;
+  overflow-y: auto;
+}
+
+.share-loading {
+  max-width: 900px;
+  padding: 24px;
+  margin: 0 auto;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+}
+
+.share-banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  max-width: 900px;
+  padding: 8px 12px;
+  margin: 0 auto 20px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+}
+
+.share-banner__tag {
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--vento-brand);
+  background: var(--accent-soft);
+  border-radius: 999px;
+}
+
+.share-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 900px;
+  padding: 24px;
+  margin: 0 auto;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.share-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.share-msg--user {
+  align-items: flex-end;
+}
+
+.share-msg--assistant {
+  align-items: stretch;
+}
+
+.share-msg__user-text {
+  max-width: min(78%, 640px);
+  padding: 10px 14px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--app-text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: var(--msg-user-bg);
+  border-radius: 14px 14px 4px;
+}
+
+.share-msg__model {
+  align-self: flex-start;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.share-reasoning {
+  padding: 0 12px;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  background: var(--surface-muted);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+}
+
+.share-reasoning__summary {
+  padding: 8px 0;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.share-reasoning__body {
+  padding: 8px 0 10px;
+  margin-bottom: 8px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.share-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  max-width: 900px;
+  margin: 16px auto 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.share-footer a {
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.share-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  max-width: 520px;
+  padding: 36px 24px;
+  margin: 8vh auto 0;
+  text-align: center;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.share-empty__icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  font-size: 20px;
+  color: var(--text-secondary);
+  background: var(--surface-muted);
+  border-radius: 50%;
+}
+
+.share-empty h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.share-empty p {
+  max-width: 36ch;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+.share-empty__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+.share-empty__link {
+  padding: 4px 8px;
+  font-size: 13px;
+  color: var(--vento-brand);
+  text-decoration: none;
+  border-radius: 6px;
+}
+
+@media (max-width: 640px) {
+  .share-header {
+    padding: 10px 12px;
+  }
+
+  .share-header__product {
+    display: none;
+  }
+
+  .share-header__copy-text {
+    display: none;
+  }
+
+  .share-main {
+    padding: 16px 12px 32px;
+  }
+
+  .share-stream {
+    padding: 16px;
+    border-radius: 12px;
+  }
+
+  .share-msg__user-text {
+    max-width: 88%;
+  }
+
+  .share-empty {
+    padding: 28px 18px;
+    margin-top: 6vh;
+  }
+}

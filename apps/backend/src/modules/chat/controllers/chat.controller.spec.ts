@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { ChatController } from './chat.controller';
 import { StandardResponse } from 'src/common/response/standard.response';
 import { ActiveStreamRegistry } from '../utils/active-stream-registry';
@@ -87,7 +87,14 @@ const setup = (
       ...(options?.rewrite ? { rewrite: options.rewrite } : {})
     }),
     saveAssistantMsg: save,
-    commitRewrite
+    commitRewrite,
+    findCompressBinding: jest.fn().mockResolvedValue({
+      llmModelId: ACTIVE_MODEL_ID,
+      systemPrompt: null,
+      contextSummary: null,
+      summaryUpToMessageId: null
+    }),
+    compressSessionSummary: jest.fn().mockResolvedValue({ contextSummary: '摘要', summaryUpToMessageId: 2 })
   };
   const activeStreams = new ActiveStreamRegistry();
   const controller = new ChatController(chatService as never, activeStreams);
@@ -114,7 +121,7 @@ describe('chat stream failure and interruption', () => {
     await tick();
 
     expect(saveAssistantMsg).toHaveBeenCalledTimes(1);
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '已经生成的部分', '', ACTIVE_MODEL_ID);
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '已经生成的部分', '', ACTIVE_MODEL_ID, null);
     expect(response.text).toContain('event: error');
     expect(parseErrorEvents(response.text)).toEqual([
       expect.objectContaining({ type: 'chat-error', code: 'timeout', message: expect.stringContaining('超时') })
@@ -130,7 +137,7 @@ describe('chat stream failure and interruption', () => {
     stream.emit('error', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
     await tick();
 
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '写到一半', '', ACTIVE_MODEL_ID);
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '写到一半', '', ACTIVE_MODEL_ID, null);
     expect(parseErrorEvents(response.text)).toEqual([
       expect.objectContaining({ code: 'connection_closed', message: expect.stringContaining('连接中断') })
     ]);
@@ -147,7 +154,7 @@ describe('chat stream failure and interruption', () => {
     await tick();
 
     expect(saveAssistantMsg).toHaveBeenCalledTimes(1);
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '上游中断前的正文', '', ACTIVE_MODEL_ID);
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '上游中断前的正文', '', ACTIVE_MODEL_ID, null);
     expect(parseErrorEvents(response.text)).toEqual([
       expect.objectContaining({ code: 'connection_closed', message: expect.stringContaining('连接中断') })
     ]);
@@ -175,7 +182,7 @@ describe('chat stream failure and interruption', () => {
     await tick();
 
     expect(saveAssistantMsg).toHaveBeenCalledTimes(1);
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '停止前的正文', '', ACTIVE_MODEL_ID);
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '停止前的正文', '', ACTIVE_MODEL_ID, null);
     expect(stream.destroy).toHaveBeenCalledTimes(1);
 
     stream.emit('end');
@@ -263,7 +270,7 @@ describe('chat stream failure and interruption', () => {
 
     expect(stream.destroy).toHaveBeenCalledTimes(1);
     expect(saveAssistantMsg).toHaveBeenCalledTimes(1);
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '停止前的正文', '', ACTIVE_MODEL_ID);
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '停止前的正文', '', ACTIVE_MODEL_ID, null);
     expect(parseErrorEvents(response.text)).toEqual([
       expect.objectContaining({ code: 'save_failed', message: expect.stringContaining('未能保存') })
     ]);
@@ -336,7 +343,7 @@ describe('chat stream failure and interruption', () => {
     await tick();
 
     expect(saveAssistantMsg).toHaveBeenCalledTimes(1);
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '先把思路想清楚', ACTIVE_MODEL_ID);
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '先把思路想清楚', ACTIVE_MODEL_ID, null);
     expect(response.text).not.toContain('event: error');
     expect(response.writableEnded).toBe(true);
   });
@@ -350,7 +357,7 @@ describe('chat stream failure and interruption', () => {
     stream.emit('error', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
     await tick();
 
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '只输出了推理内容', ACTIVE_MODEL_ID);
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '只输出了推理内容', ACTIVE_MODEL_ID, null);
     expect(parseErrorEvents(response.text)).toEqual([
       expect.objectContaining({ code: 'connection_closed', assistantMessageId: 8 })
     ]);
@@ -396,7 +403,7 @@ describe('chat stream failure and interruption', () => {
     await tick();
 
     expect(saveAssistantMsg).toHaveBeenCalledTimes(1);
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '只收到了思考', ACTIVE_MODEL_ID);
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '只收到了思考', ACTIVE_MODEL_ID, null);
     expect(stream.destroy).toHaveBeenCalledTimes(1);
   });
 
@@ -409,7 +416,7 @@ describe('chat stream failure and interruption', () => {
     await tick();
 
     expect(saveAssistantMsg).toHaveBeenCalledTimes(1);
-    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '取消前的思考', ACTIVE_MODEL_ID);
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '', '取消前的思考', ACTIVE_MODEL_ID, null);
     expect(response.writableEnded).toBe(true);
   });
 
@@ -444,7 +451,8 @@ describe('chat stream failure and interruption', () => {
       'session-1',
       `已经生成的正文\n\n${QUOTA_EXHAUSTED_MESSAGE}`,
       '',
-      ACTIVE_MODEL_ID
+      ACTIVE_MODEL_ID,
+      null
     );
     expect(parseErrorEvents(response.text)).toEqual([
       expect.objectContaining({ code: QUOTA_EXHAUSTED_CODE, message: QUOTA_EXHAUSTED_MESSAGE })
@@ -466,7 +474,8 @@ describe('chat stream failure and interruption', () => {
       'session-1',
       QUOTA_EXHAUSTED_MESSAGE,
       '额度用完前的思考',
-      ACTIVE_MODEL_ID
+      ACTIVE_MODEL_ID,
+      null
     );
     expect(parseErrorEvents(response.text)).toEqual([
       expect.objectContaining({ code: QUOTA_EXHAUSTED_CODE, message: QUOTA_EXHAUSTED_MESSAGE })
@@ -557,7 +566,7 @@ describe('chat stream rewrite persistence', () => {
     await tick();
 
     expect(commitRewrite).toHaveBeenCalledTimes(1);
-    expect(commitRewrite).toHaveBeenCalledWith('user-1', editRewrite, '新的回答', '');
+    expect(commitRewrite).toHaveBeenCalledWith('user-1', editRewrite, '新的回答', '', null);
     expect(saveAssistantMsg).not.toHaveBeenCalled();
     expect(response.writableEnded).toBe(true);
   });
@@ -573,7 +582,7 @@ describe('chat stream rewrite persistence', () => {
     await tick();
 
     expect(commitRewrite).toHaveBeenCalledTimes(1);
-    expect(commitRewrite).toHaveBeenCalledWith('user-1', editRewrite, '停在这里', '');
+    expect(commitRewrite).toHaveBeenCalledWith('user-1', editRewrite, '停在这里', '', null);
     expect(saveAssistantMsg).not.toHaveBeenCalled();
     expect(chatService.commitRewrite).toHaveBeenCalled();
   });
@@ -734,5 +743,102 @@ describe('chat stream concurrency and thinking pass-through', () => {
       undefined,
       false
     );
+  });
+});
+
+describe('chat stream usage pass-through', () => {
+  const usageChunk = (usage: unknown) => Buffer.from(`data: ${JSON.stringify({ usage })}\n\n`);
+
+  it('passes parsed trailing usage to saveAssistantMsg when the stream sends usage', async () => {
+    const { controller, response, saveAssistantMsg, stream } = setup();
+    await start(controller, response);
+
+    stream.emit('data', modelChunk('答案'));
+    stream.emit('data', usageChunk({ prompt_tokens: 12, completion_tokens: 34 }));
+    stream.emit('end');
+    await tick();
+
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '答案', '', ACTIVE_MODEL_ID, {
+      promptTokens: 12,
+      completionTokens: 34
+    });
+    expect(response.text).not.toContain('event: error');
+  });
+
+  it('keeps usage null and does not fail the stream when the usage frame is invalid', async () => {
+    const { controller, response, saveAssistantMsg, stream } = setup();
+    await start(controller, response);
+
+    stream.emit('data', modelChunk('答案'));
+    stream.emit('data', usageChunk({ prompt_tokens: -1, completion_tokens: 'bad' }));
+    stream.emit('end');
+    await tick();
+
+    expect(saveAssistantMsg).toHaveBeenCalledWith('user-1', 'session-1', '答案', '', ACTIVE_MODEL_ID, null);
+    expect(response.text).not.toContain('event: error');
+  });
+
+  it('passes parsed usage to commitRewrite when committing a rewrite', async () => {
+    const editRewrite = { type: 'edit' as const, sessionId: 'session-1', userMessageId: 12, content: '改写' };
+    const { controller, response, commitRewrite, stream } = setup(undefined, { rewrite: editRewrite });
+    await start(controller, response);
+
+    stream.emit('data', modelChunk('新答案'));
+    stream.emit('data', usageChunk({ prompt_tokens: 20, completion_tokens: 5 }));
+    stream.emit('end');
+    await tick();
+
+    expect(commitRewrite).toHaveBeenCalledWith('user-1', editRewrite, '新答案', '', {
+      promptTokens: 20,
+      completionTokens: 5
+    });
+  });
+});
+
+describe('chat compress endpoint', () => {
+  it('holds the active stream placeholder lock while compressing and releases it afterwards', async () => {
+    const { controller, chatService, activeStreams } = setup();
+    let resolveCompress: (value: unknown) => void = () => undefined;
+    chatService.compressSessionSummary.mockReturnValue(
+      new Promise((resolve) => {
+        resolveCompress = resolve;
+      })
+    );
+
+    const pending = controller.compress({ sessionId: ' session-1 ' } as never, { sub: 'user-1' } as never);
+    await tick();
+
+    expect(chatService.findCompressBinding).toHaveBeenCalledWith('user-1', 'session-1');
+    expect(activeStreams.has('session-1')).toBe(true);
+    await expect(
+      controller.compress({ sessionId: 'session-1' } as never, { sub: 'user-1' } as never)
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    resolveCompress({ contextSummary: '摘要', summaryUpToMessageId: 2 });
+    await expect(pending).resolves.toEqual({ contextSummary: '摘要', summaryUpToMessageId: 2 });
+    expect(activeStreams.has('session-1')).toBe(false);
+  });
+
+  it('rejects while another stream is active or the session is missing', async () => {
+    const { controller, chatService, activeStreams } = setup();
+    activeStreams.set('session-1', { userId: 'user-1', cancel: jest.fn(async () => undefined) });
+
+    await expect(
+      controller.compress({ sessionId: 'session-1' } as never, { sub: 'user-1' } as never)
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(chatService.compressSessionSummary).not.toHaveBeenCalled();
+
+    chatService.findCompressBinding.mockRejectedValueOnce(new BadRequestException('会话不存在'));
+    await expect(
+      controller.compress({ sessionId: 'missing' } as never, { sub: 'user-1' } as never)
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects a blank sessionId before touching the service', async () => {
+    const { controller, chatService } = setup();
+    await expect(controller.compress({ sessionId: '   ' } as never, { sub: 'user-1' } as never)).rejects.toBeInstanceOf(
+      BadRequestException
+    );
+    expect(chatService.findCompressBinding).not.toHaveBeenCalled();
   });
 });
