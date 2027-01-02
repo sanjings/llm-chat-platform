@@ -387,6 +387,7 @@ export const ModelName = {
   Session: 'Session',
   User: 'User',
   UserProviderKey: 'UserProviderKey',
+  UserPromptPreset: 'UserPromptPreset',
   SessionGroup: 'SessionGroup',
   Message: 'Message'
 } as const
@@ -404,7 +405,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "session" | "user" | "userProviderKey" | "sessionGroup" | "message"
+    modelProps: "session" | "user" | "userProviderKey" | "userPromptPreset" | "sessionGroup" | "message"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -603,6 +604,72 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         count: {
           args: Prisma.UserProviderKeyCountArgs<ExtArgs>
           result: runtime.Types.Utils.Optional<Prisma.UserProviderKeyCountAggregateOutputType> | number
+        }
+      }
+    }
+    UserPromptPreset: {
+      payload: Prisma.$UserPromptPresetPayload<ExtArgs>
+      fields: Prisma.UserPromptPresetFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.UserPromptPresetFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$UserPromptPresetPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.UserPromptPresetFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$UserPromptPresetPayload>
+        }
+        findFirst: {
+          args: Prisma.UserPromptPresetFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$UserPromptPresetPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.UserPromptPresetFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$UserPromptPresetPayload>
+        }
+        findMany: {
+          args: Prisma.UserPromptPresetFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$UserPromptPresetPayload>[]
+        }
+        create: {
+          args: Prisma.UserPromptPresetCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$UserPromptPresetPayload>
+        }
+        createMany: {
+          args: Prisma.UserPromptPresetCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        delete: {
+          args: Prisma.UserPromptPresetDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$UserPromptPresetPayload>
+        }
+        update: {
+          args: Prisma.UserPromptPresetUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$UserPromptPresetPayload>
+        }
+        deleteMany: {
+          args: Prisma.UserPromptPresetDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.UserPromptPresetUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        upsert: {
+          args: Prisma.UserPromptPresetUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$UserPromptPresetPayload>
+        }
+        aggregate: {
+          args: Prisma.UserPromptPresetAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateUserPromptPreset>
+        }
+        groupBy: {
+          args: Prisma.UserPromptPresetGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.UserPromptPresetGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.UserPromptPresetCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.UserPromptPresetCountAggregateOutputType> | number
         }
       }
     }
@@ -819,6 +886,19 @@ export const UserProviderKeyScalarFieldEnum = {
 export type UserProviderKeyScalarFieldEnum = (typeof UserProviderKeyScalarFieldEnum)[keyof typeof UserProviderKeyScalarFieldEnum]
 
 
+export const UserPromptPresetScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  name: 'name',
+  content: 'content',
+  sortOrder: 'sortOrder',
+  createTime: 'createTime',
+  updateTime: 'updateTime'
+} as const
+
+export type UserPromptPresetScalarFieldEnum = (typeof UserPromptPresetScalarFieldEnum)[keyof typeof UserPromptPresetScalarFieldEnum]
+
+
 export const SessionGroupScalarFieldEnum = {
   id: 'id',
   userId: 'userId',
@@ -838,6 +918,7 @@ export const MessageScalarFieldEnum = {
   role: 'role',
   content: 'content',
   reasoning: 'reasoning',
+  modelId: 'modelId',
   createTime: 'createTime'
 } as const
 
@@ -895,6 +976,16 @@ export const UserProviderKeyOrderByRelevanceFieldEnum = {
 export type UserProviderKeyOrderByRelevanceFieldEnum = (typeof UserProviderKeyOrderByRelevanceFieldEnum)[keyof typeof UserProviderKeyOrderByRelevanceFieldEnum]
 
 
+export const UserPromptPresetOrderByRelevanceFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  name: 'name',
+  content: 'content'
+} as const
+
+export type UserPromptPresetOrderByRelevanceFieldEnum = (typeof UserPromptPresetOrderByRelevanceFieldEnum)[keyof typeof UserPromptPresetOrderByRelevanceFieldEnum]
+
+
 export const SessionGroupOrderByRelevanceFieldEnum = {
   id: 'id',
   userId: 'userId',
@@ -908,7 +999,8 @@ export type SessionGroupOrderByRelevanceFieldEnum = (typeof SessionGroupOrderByR
 export const MessageOrderByRelevanceFieldEnum = {
   sessionId: 'sessionId',
   content: 'content',
-  reasoning: 'reasoning'
+  reasoning: 'reasoning',
+  modelId: 'modelId'
 } as const
 
 export type MessageOrderByRelevanceFieldEnum = (typeof MessageOrderByRelevanceFieldEnum)[keyof typeof MessageOrderByRelevanceFieldEnum]
@@ -1067,6 +1159,7 @@ export type GlobalOmitConfig = {
   session?: Prisma.SessionOmit
   user?: Prisma.UserOmit
   userProviderKey?: Prisma.UserProviderKeyOmit
+  userPromptPreset?: Prisma.UserPromptPresetOmit
   sessionGroup?: Prisma.SessionGroupOmit
   message?: Prisma.MessageOmit
 }

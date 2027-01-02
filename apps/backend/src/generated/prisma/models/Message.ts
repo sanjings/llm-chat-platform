@@ -40,6 +40,7 @@ export type MessageMinAggregateOutputType = {
   role: $Enums.Role | null
   content: string | null
   reasoning: string | null
+  modelId: string | null
   createTime: Date | null
 }
 
@@ -49,6 +50,7 @@ export type MessageMaxAggregateOutputType = {
   role: $Enums.Role | null
   content: string | null
   reasoning: string | null
+  modelId: string | null
   createTime: Date | null
 }
 
@@ -58,6 +60,7 @@ export type MessageCountAggregateOutputType = {
   role: number
   content: number
   reasoning: number
+  modelId: number
   createTime: number
   _all: number
 }
@@ -77,6 +80,7 @@ export type MessageMinAggregateInputType = {
   role?: true
   content?: true
   reasoning?: true
+  modelId?: true
   createTime?: true
 }
 
@@ -86,6 +90,7 @@ export type MessageMaxAggregateInputType = {
   role?: true
   content?: true
   reasoning?: true
+  modelId?: true
   createTime?: true
 }
 
@@ -95,6 +100,7 @@ export type MessageCountAggregateInputType = {
   role?: true
   content?: true
   reasoning?: true
+  modelId?: true
   createTime?: true
   _all?: true
 }
@@ -191,6 +197,7 @@ export type MessageGroupByOutputType = {
   role: $Enums.Role
   content: string
   reasoning: string | null
+  modelId: string | null
   createTime: Date
   _count: MessageCountAggregateOutputType | null
   _avg: MessageAvgAggregateOutputType | null
@@ -223,6 +230,7 @@ export type MessageWhereInput = {
   role?: Prisma.EnumRoleFilter<"Message"> | $Enums.Role
   content?: Prisma.StringFilter<"Message"> | string
   reasoning?: Prisma.StringNullableFilter<"Message"> | string | null
+  modelId?: Prisma.StringNullableFilter<"Message"> | string | null
   createTime?: Prisma.DateTimeFilter<"Message"> | Date | string
   session?: Prisma.XOR<Prisma.SessionScalarRelationFilter, Prisma.SessionWhereInput>
 }
@@ -233,6 +241,7 @@ export type MessageOrderByWithRelationInput = {
   role?: Prisma.SortOrder
   content?: Prisma.SortOrder
   reasoning?: Prisma.SortOrderInput | Prisma.SortOrder
+  modelId?: Prisma.SortOrderInput | Prisma.SortOrder
   createTime?: Prisma.SortOrder
   session?: Prisma.SessionOrderByWithRelationInput
   _relevance?: Prisma.MessageOrderByRelevanceInput
@@ -247,6 +256,7 @@ export type MessageWhereUniqueInput = Prisma.AtLeast<{
   role?: Prisma.EnumRoleFilter<"Message"> | $Enums.Role
   content?: Prisma.StringFilter<"Message"> | string
   reasoning?: Prisma.StringNullableFilter<"Message"> | string | null
+  modelId?: Prisma.StringNullableFilter<"Message"> | string | null
   createTime?: Prisma.DateTimeFilter<"Message"> | Date | string
   session?: Prisma.XOR<Prisma.SessionScalarRelationFilter, Prisma.SessionWhereInput>
 }, "id">
@@ -257,6 +267,7 @@ export type MessageOrderByWithAggregationInput = {
   role?: Prisma.SortOrder
   content?: Prisma.SortOrder
   reasoning?: Prisma.SortOrderInput | Prisma.SortOrder
+  modelId?: Prisma.SortOrderInput | Prisma.SortOrder
   createTime?: Prisma.SortOrder
   _count?: Prisma.MessageCountOrderByAggregateInput
   _avg?: Prisma.MessageAvgOrderByAggregateInput
@@ -274,6 +285,7 @@ export type MessageScalarWhereWithAggregatesInput = {
   role?: Prisma.EnumRoleWithAggregatesFilter<"Message"> | $Enums.Role
   content?: Prisma.StringWithAggregatesFilter<"Message"> | string
   reasoning?: Prisma.StringNullableWithAggregatesFilter<"Message"> | string | null
+  modelId?: Prisma.StringNullableWithAggregatesFilter<"Message"> | string | null
   createTime?: Prisma.DateTimeWithAggregatesFilter<"Message"> | Date | string
 }
 
@@ -281,6 +293,7 @@ export type MessageCreateInput = {
   role: $Enums.Role
   content: string
   reasoning?: string | null
+  modelId?: string | null
   createTime?: Date | string
   session: Prisma.SessionCreateNestedOneWithoutMessagesInput
 }
@@ -291,6 +304,7 @@ export type MessageUncheckedCreateInput = {
   role: $Enums.Role
   content: string
   reasoning?: string | null
+  modelId?: string | null
   createTime?: Date | string
 }
 
@@ -298,6 +312,7 @@ export type MessageUpdateInput = {
   role?: Prisma.EnumRoleFieldUpdateOperationsInput | $Enums.Role
   content?: Prisma.StringFieldUpdateOperationsInput | string
   reasoning?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  modelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   session?: Prisma.SessionUpdateOneRequiredWithoutMessagesNestedInput
 }
@@ -308,6 +323,7 @@ export type MessageUncheckedUpdateInput = {
   role?: Prisma.EnumRoleFieldUpdateOperationsInput | $Enums.Role
   content?: Prisma.StringFieldUpdateOperationsInput | string
   reasoning?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  modelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -317,6 +333,7 @@ export type MessageCreateManyInput = {
   role: $Enums.Role
   content: string
   reasoning?: string | null
+  modelId?: string | null
   createTime?: Date | string
 }
 
@@ -324,6 +341,7 @@ export type MessageUpdateManyMutationInput = {
   role?: Prisma.EnumRoleFieldUpdateOperationsInput | $Enums.Role
   content?: Prisma.StringFieldUpdateOperationsInput | string
   reasoning?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  modelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -333,6 +351,7 @@ export type MessageUncheckedUpdateManyInput = {
   role?: Prisma.EnumRoleFieldUpdateOperationsInput | $Enums.Role
   content?: Prisma.StringFieldUpdateOperationsInput | string
   reasoning?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  modelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -358,6 +377,7 @@ export type MessageCountOrderByAggregateInput = {
   role?: Prisma.SortOrder
   content?: Prisma.SortOrder
   reasoning?: Prisma.SortOrder
+  modelId?: Prisma.SortOrder
   createTime?: Prisma.SortOrder
 }
 
@@ -371,6 +391,7 @@ export type MessageMaxOrderByAggregateInput = {
   role?: Prisma.SortOrder
   content?: Prisma.SortOrder
   reasoning?: Prisma.SortOrder
+  modelId?: Prisma.SortOrder
   createTime?: Prisma.SortOrder
 }
 
@@ -380,6 +401,7 @@ export type MessageMinOrderByAggregateInput = {
   role?: Prisma.SortOrder
   content?: Prisma.SortOrder
   reasoning?: Prisma.SortOrder
+  modelId?: Prisma.SortOrder
   createTime?: Prisma.SortOrder
 }
 
@@ -437,6 +459,7 @@ export type MessageCreateWithoutSessionInput = {
   role: $Enums.Role
   content: string
   reasoning?: string | null
+  modelId?: string | null
   createTime?: Date | string
 }
 
@@ -445,6 +468,7 @@ export type MessageUncheckedCreateWithoutSessionInput = {
   role: $Enums.Role
   content: string
   reasoning?: string | null
+  modelId?: string | null
   createTime?: Date | string
 }
 
@@ -483,6 +507,7 @@ export type MessageScalarWhereInput = {
   role?: Prisma.EnumRoleFilter<"Message"> | $Enums.Role
   content?: Prisma.StringFilter<"Message"> | string
   reasoning?: Prisma.StringNullableFilter<"Message"> | string | null
+  modelId?: Prisma.StringNullableFilter<"Message"> | string | null
   createTime?: Prisma.DateTimeFilter<"Message"> | Date | string
 }
 
@@ -491,6 +516,7 @@ export type MessageCreateManySessionInput = {
   role: $Enums.Role
   content: string
   reasoning?: string | null
+  modelId?: string | null
   createTime?: Date | string
 }
 
@@ -498,6 +524,7 @@ export type MessageUpdateWithoutSessionInput = {
   role?: Prisma.EnumRoleFieldUpdateOperationsInput | $Enums.Role
   content?: Prisma.StringFieldUpdateOperationsInput | string
   reasoning?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  modelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -506,6 +533,7 @@ export type MessageUncheckedUpdateWithoutSessionInput = {
   role?: Prisma.EnumRoleFieldUpdateOperationsInput | $Enums.Role
   content?: Prisma.StringFieldUpdateOperationsInput | string
   reasoning?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  modelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -514,6 +542,7 @@ export type MessageUncheckedUpdateManyWithoutSessionInput = {
   role?: Prisma.EnumRoleFieldUpdateOperationsInput | $Enums.Role
   content?: Prisma.StringFieldUpdateOperationsInput | string
   reasoning?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  modelId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createTime?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -525,6 +554,7 @@ export type MessageSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs 
   role?: boolean
   content?: boolean
   reasoning?: boolean
+  modelId?: boolean
   createTime?: boolean
   session?: boolean | Prisma.SessionDefaultArgs<ExtArgs>
 }, ExtArgs["result"]["message"]>
@@ -537,10 +567,11 @@ export type MessageSelectScalar = {
   role?: boolean
   content?: boolean
   reasoning?: boolean
+  modelId?: boolean
   createTime?: boolean
 }
 
-export type MessageOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "sessionId" | "role" | "content" | "reasoning" | "createTime", ExtArgs["result"]["message"]>
+export type MessageOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "sessionId" | "role" | "content" | "reasoning" | "modelId" | "createTime", ExtArgs["result"]["message"]>
 export type MessageInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   session?: boolean | Prisma.SessionDefaultArgs<ExtArgs>
 }
@@ -559,6 +590,10 @@ export type $MessagePayload<ExtArgs extends runtime.Types.Extensions.InternalArg
      * * 推理模型的思考过程。普通回复为空；下一轮请求只带 content，不带这段思考。
      */
     reasoning: string | null
+    /**
+     * * 实际生成该条助手消息的模型标识；用户消息与存量历史为 NULL
+     */
+    modelId: string | null
     createTime: Date
   }, ExtArgs["result"]["message"]>
   composites: {}
@@ -935,6 +970,7 @@ export interface MessageFieldRefs {
   readonly role: Prisma.FieldRef<"Message", 'Role'>
   readonly content: Prisma.FieldRef<"Message", 'String'>
   readonly reasoning: Prisma.FieldRef<"Message", 'String'>
+  readonly modelId: Prisma.FieldRef<"Message", 'String'>
   readonly createTime: Prisma.FieldRef<"Message", 'DateTime'>
 }
     

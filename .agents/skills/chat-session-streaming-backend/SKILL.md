@@ -11,6 +11,7 @@ description: Implement and debug backend SSE chat streaming behavior in this rep
 - `apps/backend/src/modules/chat/controllers/chat.controller.spec.ts`
 - `apps/backend/src/modules/chat/services/chat.services.ts`
 - `apps/backend/src/modules/chat/dtos/chat.dto.ts`
+- `apps/backend/src/modules/chat/utils/active-stream-registry.ts`
 - `apps/backend/src/modules/chat/utils/assistant-sse.ts`
 - `apps/backend/src/modules/chat/utils/assistant-sse.spec.ts`
 - `apps/backend/src/modules/chat/utils/chat-stream-events.ts`
@@ -25,9 +26,9 @@ description: Implement and debug backend SSE chat streaming behavior in this rep
 
 ## Hard Rules
 
-1. `/chat/stream` contract remains: `messages`, optional `sessionId`, optional `modelId`, optional `responseFormat`.
+1. `/chat/stream` contract remains: `messages`, optional `sessionId`, optional `modelId`, optional `responseFormat`, optional `enableThinking`. `GET /chat/models` returns each model's `thinkingMode` (`optional` | `always` | `unsupported`) and `defaultThinking`.
 2. Validate and normalize context before provider call; reject if last message is not user.
-3. Persist one user message per request before opening provider stream.
+3. Persist one user message per request before opening provider stream. Resolve auth (provider key) before any DB write; if the requested model has no key, return 400 and do not mutate `Session.llmModelId`.
 4. Forward provider SSE chunks as-is to client; frontend parser depends on shape compatibility. Accumulate content and reasoning separately through `assistant-sse` helpers; never merge reasoning into content.
 5. Accumulate assistant text safely across partial SSE lines and flush the trailing line at stream end. Save once per finished stream.
 6. Save the assistant message when either `content.trim()` or `reasoning.trim()` is non-empty. A reasoning-only answer is persisted with `content` as an empty string (Prisma `Message.content` is required). Only skip saving when both are empty.
@@ -36,8 +37,17 @@ description: Implement and debug backend SSE chat streaming behavior in this rep
 9. After SSE headers are sent, report failures as `event: error` with `data: {"type":"chat-error","code","message"}`. Codes are `timeout` | `connection_closed` | `upstream_error` | `save_failed`. `save_failed` uses the explicit copy from `chat-stream-events.ts` and must be written while the SSE response is still open. If headers were not sent yet, return a classified JSON error instead.
 10. An upstream HTTP 200 stream can still report failure in an SSE `data.error` frame (for example insufficient balance). Treat it as `upstream_error` after saving any generated content, rather than ending silently. `assistant-sse.upstreamErrorMessageFromFrame` extracts the message and must ignore our own `type: 'chat-error'` frames.
 11. Only `res.on('close')` means the browser disconnected. Do not treat the upstream axios stream's `stream.on('aborted')` as a client stop: that is a model-side interruption and should flow through the error path, otherwise the client can hang without an error event.
-12. Cooperative cancel: `POST /chat/stream/cancel` with `ChatStreamCancelDto` (`sessionId`), requires login, and only cancels an active stream owned by the same user. Unknown/already-finished streams are an idempotent success. Track in-flight streams in `activeStreams` keyed by `sessionId`, and set `cancelRequested` before `stream.destroy()` so a synchronous destroy error is not treated as an upstream failure.
-13. If session is already bound to model, conflicting request model must be rejected.
+12. Cooperative cancel: `POST /chat/stream/cancel` with `ChatStreamCancelDto` (`sessionId`), requires login, and only cancels an active stream owned by the same user. Unknown/already-finished streams are an idempotent success. Track in-flight streams in the shared `ActiveStreamRegistry` (provided/exported by `ChatModule`) keyed by `sessionId`, and set `cancelRequested` before `stream.destroy()` so a synchronous destroy error is not treated as an upstream failure.
+13. Explicit model switching is allowed only when the session has no active stream:
+    - Effective model priority on `/chat/stream`: `reqModel || boundModelId || undefined`; no bound-model mismatch 400.
+    - A session with an active stream rejects a concurrent new stream (409/400) and `PUT /api/session/:id/model` rejects switching while streaming.
+    - `PUT /api/session/:id/model` validates session owner and target model availability for the current user (platform key or user key), then updates `Session.llmModelId` and returns `SessionItemDto`.
+    - Update `Session.llmModelId` only after `openProviderStream` succeeds; failed opens must not overwrite the previous binding.
+14. Persist `Message.modelId` on `Role.ASSISTANT` rows (including quota-exhausted fallback notice) using the actual effective model; `Role.USER` rows keep `modelId = NULL`. Existing history is never rewritten. `editUserMessageId` / `regenerateAssistantMessageId` accept a new `modelId` + `enableThinking`, and `commitRewrite` updates `Session.llmModelId` in the same transaction.
+15. Thinking is normalized from the single source of truth `resolveModelThinkingMode(provider, model)`:
+    - `unsupported`: never send thinking fields, `max_tokens = 8192`.
+    - `always`: force thinking on (ignore `enableThinking: false`); DashScope `max_tokens = 16384`, DeepSeek `max_tokens = 65536`.
+    - `optional`: default on; on uses the same enabled params/tokens as `always`, off sends DashScope `enable_thinking: false` or DeepSeek `thinking: { type: 'disabled' }` with `max_tokens = 8192`. `LLM_MAX_TOKENS` still overrides `max_tokens`.
 
 ## Workflow
 
@@ -47,10 +57,11 @@ description: Implement and debug backend SSE chat streaming behavior in this rep
    - trim by max chars while preserving final user prompt
 2. Resolve effective model:
    - read session binding when `sessionId` exists
-   - reject request model mismatch against bound model
-   - map model to provider/model pair
-3. Persist user message and ensure session existence/binding.
-4. Open provider stream with correct headers, timeout, and auth.
+   - reject if the session already has an active stream
+   - pick `reqModel || boundModelId || undefined` (explicit request wins)
+   - map model to provider/model pair and resolve provider key
+3. Persist user message and ensure session existence (new sessions get the requested model; existing session binding is updated after the provider stream opens).
+4. Open provider stream with correct headers, timeout, auth, and normalized thinking parameters.
 5. In controller stream handlers:
    - register the stream in `activeStreams` and set SSE headers including `session-id`
    - on `data`: `res.write`, accumulate content/reasoning, and finish with `upstream_error` if an upstream error frame was seen
@@ -78,7 +89,9 @@ description: Implement and debug backend SSE chat streaming behavior in this rep
 - Swallowing an upstream HTTP 200 `data.error` frame or a `save_failed` event.
 - Writing an error event after the response ended or after the client disconnected.
 - `session-id` header not set in some error/success branches.
-- New provider/model mapping bypasses existing bound-model guard.
+- New provider/model mapping bypasses active-stream concurrency guard or overwrites `Session.llmModelId` on failed auth/open.
+- Assistant `Message.modelId` missing, wrong model recorded after switch/rewrite, or `USER` rows getting a `modelId`.
+- Thinking parameters sent to `unsupported` models, forced-off for `always`, or mismatched `max_tokens` (for example 65536 when DeepSeek thinking is disabled).
 
 ## Regression Checklist
 
@@ -92,7 +105,9 @@ description: Implement and debug backend SSE chat streaming behavior in this rep
 - Cooperative cancel saves partial output and still delivers `save_failed` when needed.
 - Cancel from another user does not stop the stream; cancel after completion returns success.
 - Stream error path does not leave hanging response.
-- Bound session model mismatch returns clear 400.
+- Explicit model switch updates `Session.llmModelId`; switching or starting a concurrent stream while a stream is active returns clear 400/409.
+- Failed switch due to missing key returns 400 without changing the previous `Session.llmModelId`.
+- History keeps previous `Message.modelId`; new assistant messages store the effective model; `USER` rows keep `NULL`.
 
 ## Verification
 

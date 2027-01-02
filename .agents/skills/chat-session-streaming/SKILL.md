@@ -19,7 +19,7 @@ Use this as the router skill for any end-to-end chat streaming change.
 ## Routing Rules
 
 1. UI/session store/rendering only -> frontend skill.
-2. `/chat/stream`, `/chat/stream/cancel`, provider SSE, DTO, model binding, persistence only -> backend skill.
+2. `/chat/stream`, `/chat/stream/cancel`, provider SSE, DTO, model switching, persistence only -> backend skill.
 3. Request/response contract or behavior across both layers -> both skills.
 
 ## Non-Negotiable Invariants
@@ -33,16 +33,19 @@ Use this as the router skill for any end-to-end chat streaming change.
 
 ## Cross-Layer Checklist
 
-- DTO and frontend request body stay aligned (`messages`, `sessionId`, `modelId`, `responseFormat`).
+- DTO and frontend request body stay aligned (`messages`, `sessionId`, `modelId`, `responseFormat`, optional `enableThinking`).
 - Cancel contract stays aligned: `POST /chat/stream/cancel` with `{ sessionId }`, only the owning user's active stream, idempotent after completion.
 - SSE parser compatibility remains valid for both OpenAI-compatible delta and DashScope full-text styles, with reasoning kept separate from content.
 - Error path closes stream cleanly and does not double-write responses; `save_failed` must reach the client while SSE is still open.
 - Client disconnect is detected from `res.on('close')` only; upstream `aborted` is a model-side error.
-- Model binding rule remains consistent: bound session model cannot be switched silently.
+- Model switch rule: a session model can be switched explicitly while no stream is active (`PUT /api/session/:id/model`, or an explicit `modelId` on `/chat/stream`); effective model priority is `reqModel || boundModelId || undefined`. Switching while a stream is in flight is rejected, and a session cannot open a concurrent stream. Failed switches/auth never overwrite `Session.llmModelId`. Each assistant message stores its actual `Message.modelId` (`USER` rows stay `NULL`); history is immutable.
+- Thinking mode rule: `GET /chat/models` exposes `thinkingMode` (`optional` | `always` | `unsupported`) and `defaultThinking` from the backend single source of truth; `/chat/stream` accepts optional `enableThinking`, and the backend normalizes unsupported/always/optional parameters and `max_tokens` before calling the provider.
 
 ## Validation
 
 - `pnpm --filter @llm-chat-platform/portal exec tsc --noEmit`
 - `pnpm --filter @llm-chat-platform/backend run tsc`
+- `pnpm --filter @llm-chat-platform/backend run test -- chat.services.spec.ts chat.controller.spec.ts session.service.spec.ts`
 - Manual: stream in A, switch to B, stop B, return to A; verify no cross-session pollution.
+- Manual: switch model on an idle session, verify history stays on the old model and the next assistant message records the new `modelId`; switch during a stream is rejected.
 - Manual: stop mid-stream and confirm partial content persists, the SSE closes within the grace period, and save failures are visible.
