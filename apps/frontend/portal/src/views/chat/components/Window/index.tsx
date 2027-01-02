@@ -5,13 +5,27 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { DEFAULT_MODEL_ID, ModelType, ResponseFormatType } from '@/constants/chat';
 import { useNarrowLayout } from '@/hooks/useNarrowLayout';
 import { useAppStore, selectResolvedTheme } from '@/store/app';
-import { requestChatModels, type ChatModelOption } from '@/services/api/chat';
-import { requestSessionUpdateModel, type SessionItem } from '@/services/api/session';
+import { requestChatCompress, requestChatModels, type ChatModelOption } from '@/services/api/chat';
+import { requestSessionUpdateModel, requestSessionUpdateSummary, type SessionItem } from '@/services/api/session';
 import { requestUserDefaultModel } from '@/services/api/user';
 import { ApiResponseCode } from '@/services/request';
 import { requestSessionMessagesSessionId } from '@/services/swagger/session';
 import { DRAFT_SESSION_KEY, useChatStore, type Message } from '@/store/chat';
-import { resolveEnableThinking, resolveModelAvailability, resolveThinkingControl } from '@/utils/chatModels';
+import {
+  getAlternativeModels,
+  resolveEnableThinking,
+  resolveModelAvailability,
+  resolveThinkingControl
+} from '@/utils/chatModels';
+import {
+  calcContextBudget,
+  CONTEXT_BUDGET_MAX_CHARS,
+  CONTEXT_BUDGET_MAX_MESSAGES,
+  isSummaryActive,
+  resolveCompressPlan,
+  resolveSummaryControlState,
+  resolveSummaryDraftState
+} from '@/utils/contextBudget';
 import { resolveEffectiveModelId } from '@/utils/defaultModel';
 import {
   DEFAULT_MAX_EXPORT_PAGES,
@@ -25,6 +39,13 @@ import {
   type ExportableMessage
 } from '@/utils/exportMarkdown';
 import { createSettingsEntryState, SETTINGS_PATH } from '@/views/settings/settingsNavigation';
+import {
+  ContextOccupancyPill,
+  SummaryCard,
+  SummaryDivider,
+  SummaryErrorCard,
+  SummaryLoadingCard
+} from './ContextSummary';
 import ChatMessage, { type ChatBoxRef } from './Message/index';
 import Model from './Model';
 import Prompt from './Prompt/index';
@@ -33,6 +54,11 @@ import './index.scss';
 
 const EMPTY_MESSAGES: Message[] = [];
 const EXPORT_PAGE_SIZE = '100';
+
+type SummarySnapshot = {
+  contextSummary: string | null;
+  summaryUpToMessageId: number | null;
+};
 
 const fallbackModels = (available: boolean): ChatModelOption[] =>
   Object.values(ModelType).map((id) => ({
@@ -92,10 +118,21 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
   const [selectedBySession, setSelectedBySession] = useState<Record<string, string>>({});
   const [thinkingBySession, setThinkingBySession] = useState<Record<string, boolean>>({});
   const [switchingModel, setSwitchingModel] = useState(false);
+  const [summaryBySession, setSummaryBySession] = useState<Record<string, SummarySnapshot>>({});
+  const [contextOpenKey, setContextOpenKey] = useState<string | null>(null);
+  const [compressingBySession, setCompressingBySession] = useState<Record<string, boolean>>({});
+  const [compressErrorBySession, setCompressErrorBySession] = useState<Record<string, string | null>>({});
+  const [summaryCardOpenBySession, setSummaryCardOpenBySession] = useState<Record<string, boolean>>({});
+  const [summaryHistoryExpandedBySession, setSummaryHistoryExpandedBySession] = useState<Record<string, boolean>>({});
+  const [summaryDraftBySession, setSummaryDraftBySession] = useState<Record<string, string>>({});
+  const [savingSummaryBySession, setSavingSummaryBySession] = useState<Record<string, boolean>>({});
+  const [clearingSummaryBySession, setClearingSummaryBySession] = useState<Record<string, boolean>>({});
+  const [summaryActionErrorBySession, setSummaryActionErrorBySession] = useState<Record<string, string | null>>({});
   const sessionId = curSession?.id ?? null;
   const sessionKey = sessionId ?? DRAFT_SESSION_KEY;
   const chatBoxRef = useRef<ChatBoxRef>(null);
   const prevSessionIdRef = useRef<string | null>(sessionId);
+  const currentSessionIdRef = useRef<string | null>(sessionId);
   const setActiveSessionId = useChatStore((state) => state.setActiveSessionId);
   const loadSessionMessages = useChatStore((state) => state.loadSessionMessages);
   const sendMessage = useChatStore((state) => state.sendMessage);
@@ -167,6 +204,35 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
     prevSessionIdRef.current = sessionId;
   }, [sessionId]);
 
+  useEffect(() => {
+    currentSessionIdRef.current = sessionId;
+  }, [sessionId]);
+
+  const fallbackSummary: SummarySnapshot = {
+    contextSummary: curSession?.contextSummary ?? null,
+    summaryUpToMessageId: curSession?.summaryUpToMessageId ?? null
+  };
+  const sessionSummary = sessionId
+    ? (summaryBySession[sessionId] ?? fallbackSummary)
+    : { contextSummary: null, summaryUpToMessageId: null };
+  const summaryActive = isSummaryActive(sessionSummary.contextSummary, sessionSummary.summaryUpToMessageId);
+  const effectiveSystemPrompt = sessionId ? systemPrompt : draftSystemPrompt;
+  const contextOpen = contextOpenKey === sessionKey;
+  const compressing = Boolean(compressingBySession[sessionKey]);
+  const compressError = compressErrorBySession[sessionKey] ?? null;
+  const summaryCardOpen = Boolean(summaryCardOpenBySession[sessionKey]);
+  const summaryHistoryExpanded = Boolean(summaryHistoryExpandedBySession[sessionKey]);
+  const summaryDraft = summaryDraftBySession[sessionKey] ?? sessionSummary.contextSummary ?? '';
+  const savingSummary = Boolean(savingSummaryBySession[sessionKey]);
+  const clearingSummary = Boolean(clearingSummaryBySession[sessionKey]);
+  const summaryActionError = summaryActionErrorBySession[sessionKey] ?? null;
+  const handleContextOpenChange = useCallback(
+    (open: boolean) => {
+      setContextOpenKey(open ? sessionKey : null);
+    },
+    [sessionKey]
+  );
+
   const sessionBoundModelId = curSession?.llmModelId?.trim() || '';
   const resolvedDefaultModel = useMemo(
     () => resolveEffectiveModelId(userDefaultModel, models, systemDefaultModel),
@@ -191,6 +257,38 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
       : availability.unavailable
         ? '当前模型不可用，请切换其他可用模型或去设置配置'
         : '';
+
+  const contextBudget = useMemo(
+    () =>
+      calcContextBudget({
+        messages,
+        systemPrompt: effectiveSystemPrompt,
+        contextSummary: sessionSummary.contextSummary,
+        summaryUpToMessageId: sessionSummary.summaryUpToMessageId,
+        maxMessages: CONTEXT_BUDGET_MAX_MESSAGES,
+        maxChars: CONTEXT_BUDGET_MAX_CHARS
+      }),
+    [messages, effectiveSystemPrompt, sessionSummary.contextSummary, sessionSummary.summaryUpToMessageId]
+  );
+  const compressPlan = useMemo(
+    () => resolveCompressPlan(messages, sessionSummary.summaryUpToMessageId),
+    [messages, sessionSummary.summaryUpToMessageId]
+  );
+  const summaryDraftState = useMemo(
+    () => resolveSummaryDraftState(summaryDraft, sessionSummary.contextSummary),
+    [summaryDraft, sessionSummary.contextSummary]
+  );
+  const summaryControls = resolveSummaryControlState({
+    sessionId,
+    streaming,
+    compressing,
+    saving: savingSummary,
+    clearing: clearingSummary,
+    hasSummary: summaryActive,
+    draftState: summaryDraftState,
+    plan: compressPlan
+  });
+  const otherAvailableModels = useMemo(() => getAlternativeModels(models, activeModelId), [models, activeModelId]);
 
   const handleGoSettings = useCallback(() => {
     navigate(SETTINGS_PATH, { state: createSettingsEntryState(location.pathname, 'models') });
@@ -219,6 +317,135 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
       setSwitchingModel(false);
     }
   };
+
+  const handleSwitchCompressModel = async (modelId: string) => {
+    await handleSelectModel(modelId);
+  };
+
+  const handleCompressEarly = async () => {
+    if (!sessionId || streaming || compressing) return;
+    const targetSessionId = sessionId;
+    setCompressingBySession((prev) => ({ ...prev, [targetSessionId]: true }));
+    setCompressErrorBySession((prev) => ({ ...prev, [targetSessionId]: null }));
+    setSummaryActionErrorBySession((prev) => ({ ...prev, [targetSessionId]: null }));
+    try {
+      const result = await requestChatCompress(targetSessionId, activeModelId);
+      setSummaryBySession((prev) => ({
+        ...prev,
+        [targetSessionId]: {
+          contextSummary: result.contextSummary,
+          summaryUpToMessageId: result.summaryUpToMessageId
+        }
+      }));
+      if (currentSessionIdRef.current === targetSessionId) {
+        setSummaryDraftBySession((prev) => ({ ...prev, [targetSessionId]: result.contextSummary }));
+        setSummaryHistoryExpandedBySession((prev) => ({ ...prev, [targetSessionId]: false }));
+        setSummaryCardOpenBySession((prev) => ({ ...prev, [targetSessionId]: true }));
+        setContextOpenKey(null);
+      }
+      onSessionUpdated();
+    } catch (error) {
+      const reason = error instanceof Error && error.message.trim() ? error.message.trim() : '压缩失败，请稍后重试';
+      setCompressErrorBySession((prev) => ({ ...prev, [targetSessionId]: reason }));
+      if (currentSessionIdRef.current === targetSessionId && summaryActive) {
+        setSummaryCardOpenBySession((prev) => ({ ...prev, [targetSessionId]: true }));
+      }
+    } finally {
+      setCompressingBySession((prev) => ({ ...prev, [targetSessionId]: false }));
+    }
+  };
+
+  const handleOpenSummaryCard = () => {
+    setContextOpenKey(null);
+    setSummaryDraftBySession((prev) => ({ ...prev, [sessionKey]: sessionSummary.contextSummary ?? '' }));
+    setSummaryCardOpenBySession((prev) => ({ ...prev, [sessionKey]: true }));
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        document.getElementById('context-summary-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    });
+  };
+
+  const handleSaveSummary = async () => {
+    if (!sessionId || streaming || compressing || savingSummary || clearingSummary) return;
+    if (summaryDraftState.overLimit || !summaryDraftState.trimmed) return;
+    const targetSessionId = sessionId;
+    setSavingSummaryBySession((prev) => ({ ...prev, [targetSessionId]: true }));
+    setSummaryActionErrorBySession((prev) => ({ ...prev, [targetSessionId]: null }));
+    try {
+      const res = await requestSessionUpdateSummary(targetSessionId, summaryDraftState.trimmed);
+      if (res.code !== ApiResponseCode.SUCCESS) {
+        throw new Error(res.message || '保存摘要失败，请稍后重试');
+      }
+      const savedSummary = res.data?.contextSummary ?? summaryDraftState.trimmed;
+      const savedAnchor = res.data?.summaryUpToMessageId ?? sessionSummary.summaryUpToMessageId ?? null;
+      setSummaryBySession((prev) => ({
+        ...prev,
+        [targetSessionId]: {
+          contextSummary: savedSummary,
+          summaryUpToMessageId: savedAnchor
+        }
+      }));
+      if (currentSessionIdRef.current === targetSessionId) {
+        setSummaryDraftBySession((prev) => ({ ...prev, [targetSessionId]: savedSummary }));
+        setCompressErrorBySession((prev) => ({ ...prev, [targetSessionId]: null }));
+      }
+      message.success('摘要已保存');
+      onSessionUpdated();
+    } catch (error) {
+      setSummaryActionErrorBySession((prev) => ({
+        ...prev,
+        [targetSessionId]: error instanceof Error && error.message ? error.message : '保存摘要失败，请稍后重试'
+      }));
+    } finally {
+      setSavingSummaryBySession((prev) => ({ ...prev, [targetSessionId]: false }));
+    }
+  };
+
+  const handleClearSummary = async () => {
+    if (!sessionId || streaming || compressing || savingSummary || clearingSummary) return;
+    const targetSessionId = sessionId;
+    setClearingSummaryBySession((prev) => ({ ...prev, [targetSessionId]: true }));
+    setSummaryActionErrorBySession((prev) => ({ ...prev, [targetSessionId]: null }));
+    try {
+      const res = await requestSessionUpdateSummary(targetSessionId, null);
+      if (res.code !== ApiResponseCode.SUCCESS) {
+        throw new Error(res.message || '清除摘要失败，请稍后重试');
+      }
+      setSummaryBySession((prev) => ({
+        ...prev,
+        [targetSessionId]: { contextSummary: null, summaryUpToMessageId: null }
+      }));
+      if (currentSessionIdRef.current === targetSessionId) {
+        setSummaryDraftBySession((prev) => ({ ...prev, [targetSessionId]: '' }));
+        setSummaryCardOpenBySession((prev) => ({ ...prev, [targetSessionId]: false }));
+        setSummaryHistoryExpandedBySession((prev) => ({ ...prev, [targetSessionId]: false }));
+        setCompressErrorBySession((prev) => ({ ...prev, [targetSessionId]: null }));
+      }
+      message.success('已清除摘要');
+      onSessionUpdated();
+    } catch (error) {
+      setSummaryActionErrorBySession((prev) => ({
+        ...prev,
+        [targetSessionId]: error instanceof Error && error.message ? error.message : '清除摘要失败，请稍后重试'
+      }));
+    } finally {
+      setClearingSummaryBySession((prev) => ({ ...prev, [targetSessionId]: false }));
+    }
+  };
+
+  const handleSummaryCleared = useCallback(() => {
+    if (!sessionId) return;
+    setSummaryBySession((prev) => ({
+      ...prev,
+      [sessionId]: { contextSummary: null, summaryUpToMessageId: null }
+    }));
+    setSummaryCardOpenBySession((prev) => ({ ...prev, [sessionId]: false }));
+    setSummaryHistoryExpandedBySession((prev) => ({ ...prev, [sessionId]: false }));
+    setSummaryDraftBySession((prev) => ({ ...prev, [sessionId]: '' }));
+    setCompressErrorBySession((prev) => ({ ...prev, [sessionId]: null }));
+    setSummaryActionErrorBySession((prev) => ({ ...prev, [sessionId]: null }));
+  }, [sessionId]);
 
   const handleToggleThinking = () => {
     if (!availability.option || thinkingControl.disabled || thinkingControl.locked) return;
@@ -293,11 +520,78 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
     }
   };
 
+  const summarySection =
+    summaryActive || compressing || compressError ? (
+      <>
+        {summaryActive ? (
+          <SummaryDivider
+            coveredCount={contextBudget.summaryCoveredCount}
+            cardOpen={summaryCardOpen}
+            onToggle={() => setSummaryCardOpenBySession((prev) => ({ ...prev, [sessionKey]: !summaryCardOpen }))}
+          />
+        ) : null}
+        {compressing ? (
+          <SummaryLoadingCard count={compressPlan.coveredCount} modelId={activeModelId} />
+        ) : summaryActive && summaryCardOpen ? (
+          <SummaryCard
+            coveredCount={contextBudget.summaryCoveredCount}
+            draft={summaryDraft}
+            onDraftChange={(value) => {
+              setSummaryDraftBySession((prev) => ({ ...prev, [sessionKey]: value }));
+            }}
+            draftState={summaryDraftState}
+            historyExpanded={summaryHistoryExpanded}
+            onToggleHistory={() =>
+              setSummaryHistoryExpandedBySession((prev) => ({ ...prev, [sessionKey]: !summaryHistoryExpanded }))
+            }
+            controls={summaryControls}
+            saving={savingSummary}
+            clearing={clearingSummary}
+            compressing={compressing}
+            compressError={compressError}
+            actionError={summaryActionError}
+            streaming={streaming}
+            otherModels={otherAvailableModels}
+            onSave={() => void handleSaveSummary()}
+            onClear={() => void handleClearSummary()}
+            onClose={() => setSummaryCardOpenBySession((prev) => ({ ...prev, [sessionKey]: false }))}
+            onRetryCompress={() => void handleCompressEarly()}
+            onSwitchModel={(modelId) => void handleSwitchCompressModel(modelId)}
+          />
+        ) : !summaryActive && compressError ? (
+          <SummaryErrorCard
+            message={compressError}
+            streaming={streaming}
+            compressing={compressing}
+            otherModels={otherAvailableModels}
+            onRetryCompress={() => void handleCompressEarly()}
+            onSwitchModel={(modelId) => void handleSwitchCompressModel(modelId)}
+          />
+        ) : null}
+      </>
+    ) : null;
+
   return (
     <div className="chat-window">
       <header className="chat-window-header">
         <h1 className="chat-window-title">{curSession?.title || '新对话'}</h1>
         <div className="chat-window-actions">
+          <ContextOccupancyPill
+            budget={contextBudget}
+            open={contextOpen}
+            onOpenChange={handleContextOpenChange}
+            summaryActive={summaryActive}
+            plan={compressPlan}
+            controls={summaryControls}
+            compressing={compressing}
+            compressError={compressError}
+            streaming={streaming}
+            activeModelId={activeModelId}
+            otherModels={otherAvailableModels}
+            onCompress={() => void handleCompressEarly()}
+            onOpenSummaryCard={handleOpenSummaryCard}
+            onSwitchModel={(modelId) => void handleSwitchCompressModel(modelId)}
+          />
           <Tooltip title={!canExport ? exportDisabledReason : '导出当前会话为 Markdown'} trigger={['hover', 'focus']}>
             <span className="chat-window-export-wrap" tabIndex={!canExport || exporting ? 0 : -1}>
               <Button
@@ -333,6 +627,10 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
               onModelSwitched={handleModelSwitched}
               onGoSettings={handleGoSettings}
               systemPrompt={sessionId ? systemPrompt : draftSystemPrompt}
+              summaryUpToMessageId={summaryActive ? sessionSummary.summaryUpToMessageId : null}
+              summaryHistoryExpanded={summaryHistoryExpanded}
+              summarySection={summarySection}
+              onSummaryCleared={handleSummaryCleared}
               onSessionCreated={handleSessionCreated}
               onSessionUpdated={onSessionUpdated}
             />

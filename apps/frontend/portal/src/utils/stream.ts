@@ -1,6 +1,6 @@
-import { isQuotaExhausted, QUOTA_EXHAUSTED_CODE, quotaExhaustedMessage } from '@/utils/quotaExhausted';
-import { INVALID_API_KEY_CODE, invalidApiKeyMessage, isInvalidApiKey, type ApiKeySource } from '@/utils/invalidApiKey';
-import { isPersistedMessageId } from '@/utils/messageRewrite';
+import { isQuotaExhausted, QUOTA_EXHAUSTED_CODE, quotaExhaustedMessage } from './quotaExhausted.ts';
+import { INVALID_API_KEY_CODE, invalidApiKeyMessage, isInvalidApiKey, type ApiKeySource } from './invalidApiKey.ts';
+import { isPersistedMessageId } from './messageRewrite.ts';
 
 /**
  * 解析后端转发的 SSE。
@@ -13,6 +13,29 @@ import { isPersistedMessageId } from '@/utils/messageRewrite';
 export type StreamTextDelta = {
   content: string;
   reasoning: string;
+};
+
+export type StreamUsage = {
+  promptTokens: number;
+  completionTokens: number;
+};
+
+const asSafeNonNegativeInt = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+
+/**
+ * 解析 SSE 末尾 usage（OpenAI 兼容格式）。prompt_tokens / completion_tokens
+ * 必须都是非负安全整数，且至少一项 > 0，否则忽略（不阻断流、不伪造 0 tok）。
+ */
+export const readStreamUsage = (json: Record<string, unknown>): StreamUsage | undefined => {
+  const usage = json.usage;
+  if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return undefined;
+  const record = usage as Record<string, unknown>;
+  const promptTokens = asSafeNonNegativeInt(record.prompt_tokens);
+  const completionTokens = asSafeNonNegativeInt(record.completion_tokens);
+  if (promptTokens === null || completionTokens === null) return undefined;
+  if (promptTokens === 0 && completionTokens === 0) return undefined;
+  return { promptTokens, completionTokens };
 };
 
 /** 与后端 utils/chat-stream-events.ts 同一套协议。 */
@@ -204,7 +227,7 @@ const appendReasoningPiece = (
 export async function readStream(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   onDelta: (delta: StreamTextDelta) => void,
-  options?: { keySource?: ApiKeySource }
+  options?: { keySource?: ApiKeySource; onUsage?: (usage: StreamUsage) => void }
 ) {
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
@@ -212,6 +235,7 @@ export async function readStream(
   let dashscopeContent = '';
   const reasoningState: ReasoningCursor = { reasoning: '', reasoningCursor: '' };
   const streamErrors: ChatStreamErrorEvent[] = [];
+  let latestUsage: StreamUsage | undefined;
   let eventName = '';
 
   while (true) {
@@ -268,6 +292,12 @@ export async function readStream(
         continue;
       }
 
+      const usage = readStreamUsage(json);
+      if (usage) {
+        latestUsage = usage;
+        options?.onUsage?.(usage);
+      }
+
       try {
         const piece = readAssistantSseJson(json);
         let content = '';
@@ -290,4 +320,5 @@ export async function readStream(
   }
 
   if (streamErrors.length) throw new ChatStreamError(streamErrors);
+  return latestUsage;
 }

@@ -1,4 +1,4 @@
-import { isQuotaExhausted, QUOTA_EXHAUSTED_CODE, QUOTA_EXHAUSTED_MESSAGE } from './quotaExhausted';
+import { isQuotaExhausted, QUOTA_EXHAUSTED_CODE, QUOTA_EXHAUSTED_MESSAGE } from './quotaExhausted.ts';
 
 export const INVALID_API_KEY_CODE = 'invalid_api_key' as const;
 

@@ -1,4 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, forwardRef, useImperativeHandle, useState, useMemo } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  forwardRef,
+  useImperativeHandle,
+  useState,
+  useMemo,
+  type ReactNode
+} from 'react';
 import type { Message } from '@/store/chat';
 import type { ChatModelOption } from '@/services/api/chat';
 import MsgItem from './Item';
@@ -24,6 +33,10 @@ const ChatBox = forwardRef<
     onModelSwitched?: (modelId: string) => void;
     onGoSettings?: () => void;
     systemPrompt?: string | null;
+    summaryUpToMessageId?: number | null;
+    summaryHistoryExpanded?: boolean;
+    summarySection?: ReactNode;
+    onSummaryCleared?: () => void;
     onSessionCreated?: (sessionId: string) => void;
     onSessionUpdated?: () => void;
   }
@@ -41,6 +54,10 @@ const ChatBox = forwardRef<
       onModelSwitched,
       onGoSettings,
       systemPrompt,
+      summaryUpToMessageId,
+      summaryHistoryExpanded = false,
+      summarySection,
+      onSummaryCleared,
       onSessionCreated,
       onSessionUpdated
     },
@@ -130,29 +147,50 @@ const ChatBox = forwardRef<
       return distanceToBottom > 200;
     }, [distanceToBottom, messages.length]);
 
+    const summaryAnchorId = isPersistedMessageId(summaryUpToMessageId) ? summaryUpToMessageId : null;
+    const indexedMessages = messages.map((msg, index) => ({ msg, index }));
+    const earlyMessages =
+      summaryAnchorId !== null
+        ? indexedMessages.filter(({ msg }) => isPersistedMessageId(msg.id) && msg.id <= summaryAnchorId)
+        : [];
+    const recentMessages =
+      summaryAnchorId !== null
+        ? indexedMessages.filter(({ msg }) => !(isPersistedMessageId(msg.id) && msg.id <= summaryAnchorId))
+        : indexedMessages;
+
+    const renderMessage = ({ msg: m, index: i }: { msg: Message; index: number }) => (
+      <MsgItem
+        key={m.localId || m.id || `${m.role}-${i}`}
+        msg={m}
+        sessionId={sessionId}
+        modelId={modelId}
+        fallbackModelId={fallbackModelId}
+        models={models}
+        modelsLoaded={modelsLoaded}
+        thinkingEnabled={thinkingEnabled}
+        onModelSwitched={onModelSwitched}
+        onGoSettings={onGoSettings}
+        systemPrompt={systemPrompt}
+        hasFollowing={m.role === 'assistant' && isPersistedMessageId(m.id) && hasFollowingMessages(messages, m.id)}
+        summaryUpToMessageId={summaryAnchorId}
+        onSummaryCleared={onSummaryCleared}
+        onSessionCreated={onSessionCreated}
+        onSessionUpdated={onSessionUpdated}
+      />
+    );
+
     return (
       <div className="message-container">
         <div className="message-list" ref={listRef} onScroll={onScroll}>
-          {messages?.map((m, i) => (
-            <MsgItem
-              key={m.localId || m.id || `${m.role}-${i}`}
-              msg={m}
-              sessionId={sessionId}
-              modelId={modelId}
-              fallbackModelId={fallbackModelId}
-              models={models}
-              modelsLoaded={modelsLoaded}
-              thinkingEnabled={thinkingEnabled}
-              onModelSwitched={onModelSwitched}
-              onGoSettings={onGoSettings}
-              systemPrompt={systemPrompt}
-              hasFollowing={
-                m.role === 'assistant' && isPersistedMessageId(m.id) && hasFollowingMessages(messages, m.id)
-              }
-              onSessionCreated={onSessionCreated}
-              onSessionUpdated={onSessionUpdated}
-            />
-          ))}
+          {summaryAnchorId !== null && summaryHistoryExpanded && earlyMessages.length > 0 ? (
+            <div className="compressed-history">
+              <div className="compressed-history__label">已压缩的历史消息（仍可正常阅读、搜索与导出 Markdown）</div>
+              {earlyMessages.map(renderMessage)}
+            </div>
+          ) : null}
+          {summaryAnchorId !== null ? summarySection : null}
+          {recentMessages.map(renderMessage)}
+          {summaryAnchorId === null ? summarySection : null}
           <div ref={bottomRef} />
         </div>
         {showDown && (

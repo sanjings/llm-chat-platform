@@ -23,6 +23,8 @@
     "src/utils/quotaExhausted.ts",
     "src/utils/invalidApiKey.ts",
     "src/utils/messageRewrite.ts",
+    "src/utils/contextBudget.ts",
+    "src/utils/stream.ts",
     "src/utils/exportMarkdown.ts",
     "src/utils/codeBlock.ts",
     "src/utils/mathPreprocess.ts",

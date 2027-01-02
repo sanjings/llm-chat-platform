@@ -1,8 +1,8 @@
 import type { Message } from '@/store/chat';
-import { ChatStreamError, readStream, type StreamTextDelta } from '@/utils/stream';
+import { ChatStreamError, readStream, type StreamTextDelta, type StreamUsage } from '@/utils/stream';
 import { getCache } from '@/utils/cache';
 import { safeParse } from '@/utils';
-import { ApiResponseCode, requestGet } from '@/services/request';
+import { ApiResponseCode, requestGet, requestPost } from '@/services/request';
 import type { ResponseFormatType } from '@/constants/chat';
 import { isQuotaExhausted, QUOTA_EXHAUSTED_CODE } from '@/utils/quotaExhausted';
 import { isPersistedMessageId } from '@/utils/messageRewrite';
@@ -72,6 +72,7 @@ export async function requestChat(
     regenerateAssistantMessageId?: number;
     systemPrompt?: string;
     enableThinking?: boolean;
+    onUsage?: (usage: StreamUsage) => void;
   }
 ) {
   const token = safeParse(getCache('STORE_USER'))?.state?.token;
@@ -126,7 +127,7 @@ export async function requestChat(
   if (nextSessionId) options?.onSessionId?.(nextSessionId);
   const reader = res.body!.getReader();
   try {
-    await readStream(reader, onDelta, { keySource });
+    await readStream(reader, onDelta, { keySource, onUsage: options?.onUsage });
   } catch (error) {
     const aborted =
       (error instanceof DOMException && error.name === 'AbortError') ||
@@ -186,5 +187,32 @@ export const requestChatModels = async () => {
   return {
     models: res.data.models,
     defaultModelId: typeof res.data.defaultModelId === 'string' ? res.data.defaultModelId.trim() : ''
+  };
+};
+
+export type CompressSummaryResult = {
+  contextSummary: string;
+  summaryUpToMessageId: number;
+};
+
+/** 压缩会话早期对话为上下文摘要（保留最近 4 条消息；失败不覆盖已有摘要）。 */
+export const requestChatCompress = async (sessionId: string, modelId?: string): Promise<CompressSummaryResult> => {
+  const res = await requestPost<CompressSummaryResult | null>('/api/chat/compress', {
+    sessionId,
+    ...(modelId ? { modelId } : {})
+  });
+  const data = res.data;
+  if (
+    res.code !== ApiResponseCode.SUCCESS ||
+    !data ||
+    typeof data.contextSummary !== 'string' ||
+    !data.contextSummary.trim() ||
+    !isPersistedMessageId(data.summaryUpToMessageId)
+  ) {
+    throw new Error(res.message || '压缩早期对话失败，请稍后重试');
+  }
+  return {
+    contextSummary: data.contextSummary.trim(),
+    summaryUpToMessageId: data.summaryUpToMessageId
   };
 };
