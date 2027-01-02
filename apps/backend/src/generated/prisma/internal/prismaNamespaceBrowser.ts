@@ -56,7 +56,8 @@ export const ModelName = {
   UserProviderKey: 'UserProviderKey',
   UserPromptPreset: 'UserPromptPreset',
   SessionGroup: 'SessionGroup',
-  Message: 'Message'
+  Message: 'Message',
+  SessionShare: 'SessionShare'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -82,6 +83,8 @@ export const SessionScalarFieldEnum = {
   llmModelId: 'llmModelId',
   pinnedAt: 'pinnedAt',
   systemPrompt: 'systemPrompt',
+  contextSummary: 'contextSummary',
+  summaryUpToMessageId: 'summaryUpToMessageId',
   groupId: 'groupId',
   createTime: 'createTime',
   updateTime: 'updateTime'
@@ -150,10 +153,27 @@ export const MessageScalarFieldEnum = {
   content: 'content',
   reasoning: 'reasoning',
   modelId: 'modelId',
+  promptTokens: 'promptTokens',
+  completionTokens: 'completionTokens',
   createTime: 'createTime'
 } as const
 
 export type MessageScalarFieldEnum = (typeof MessageScalarFieldEnum)[keyof typeof MessageScalarFieldEnum]
+
+
+export const SessionShareScalarFieldEnum = {
+  id: 'id',
+  token: 'token',
+  sessionId: 'sessionId',
+  userId: 'userId',
+  title: 'title',
+  snapshotJson: 'snapshotJson',
+  revokedAt: 'revokedAt',
+  createTime: 'createTime',
+  updateTime: 'updateTime'
+} as const
+
+export type SessionShareScalarFieldEnum = (typeof SessionShareScalarFieldEnum)[keyof typeof SessionShareScalarFieldEnum]
 
 
 export const SortOrder = {
@@ -178,6 +198,7 @@ export const SessionOrderByRelevanceFieldEnum = {
   userId: 'userId',
   llmModelId: 'llmModelId',
   systemPrompt: 'systemPrompt',
+  contextSummary: 'contextSummary',
   groupId: 'groupId'
 } as const
 
@@ -235,4 +256,16 @@ export const MessageOrderByRelevanceFieldEnum = {
 } as const
 
 export type MessageOrderByRelevanceFieldEnum = (typeof MessageOrderByRelevanceFieldEnum)[keyof typeof MessageOrderByRelevanceFieldEnum]
+
+
+export const SessionShareOrderByRelevanceFieldEnum = {
+  id: 'id',
+  token: 'token',
+  sessionId: 'sessionId',
+  userId: 'userId',
+  title: 'title',
+  snapshotJson: 'snapshotJson'
+} as const
+
+export type SessionShareOrderByRelevanceFieldEnum = (typeof SessionShareOrderByRelevanceFieldEnum)[keyof typeof SessionShareOrderByRelevanceFieldEnum]
 

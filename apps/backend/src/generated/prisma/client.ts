@@ -69,3 +69,8 @@ export type SessionGroup = Prisma.SessionGroupModel
  * 
  */
 export type Message = Prisma.MessageModel
+/**
+ * Model SessionShare
+ * * 会话只读快照分享；token 高熵不可枚举，快照仅存清洗后的白名单字段。
+ */
+export type SessionShare = Prisma.SessionShareModel

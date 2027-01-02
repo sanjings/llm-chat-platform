@@ -23,9 +23,14 @@ model Session {
   pinnedAt    DateTime?
   /** 本会话的系统提示词（可选），调用 LLM 时注入为 system 消息，上限 2000 字 */
   systemPrompt String? @db.Text
+  /** 长对话压缩后的上下文摘要文本（可选），上限 4000 字 */
+  contextSummary String? @db.Text
+  /** 上述摘要已覆盖的最后一条历史消息 ID；非空表示摘要生效 */
+  summaryUpToMessageId Int?
   /** 所属分组 ID；为空表示未分组；删除分组时自动置空 */
   groupId     String?
   group       SessionGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  sessionShares SessionShare[]
   createTime  DateTime  @default(now())
   updateTime  DateTime  @updatedAt
 
@@ -53,6 +58,7 @@ model User {
   sessionGroups  SessionGroup[]
   providerKeys   UserProviderKey[]
   promptPresets  UserPromptPreset[]
+  sessionShares  SessionShare[]
   createTime     DateTime  @default(now())
   updateTime     DateTime  @updatedAt
 }
@@ -120,7 +126,32 @@ model Message {
   reasoning  String?  @db.MediumText()
   /** 实际生成该条助手消息的模型标识；用户消息与存量历史为 NULL */
   modelId    String?  @db.VarChar(64)
+  /** 上游返回的输入 token 数；用户消息与未返回 usage 的历史为 NULL */
+  promptTokens     Int?
+  /** 上游返回的输出 token 数；用户消息与未返回 usage 的历史为 NULL */
+  completionTokens Int?
   createTime DateTime @default(now())
 
   @@index([sessionId, createTime])
+}
+
+/** 会话只读快照分享；token 高熵不可枚举，快照仅存清洗后的白名单字段。 */
+model SessionShare {
+  id           String    @id @default(uuid())
+  token        String    @unique @db.VarChar(64)
+  sessionId    String
+  session      Session   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /** 分享标题快照，上限 100 字 */
+  title        String    @db.VarChar(100)
+  /** 清洗后的消息快照 JSON */
+  snapshotJson String    @db.MediumText()
+  /** 撤销时间；非空表示链接已失效 */
+  revokedAt    DateTime?
+  createTime   DateTime  @default(now())
+  updateTime   DateTime  @updatedAt
+
+  @@index([sessionId, revokedAt])
+  @@index([userId])
 }
