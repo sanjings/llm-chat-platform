@@ -1,4 +1,4 @@
-import { DownloadOutlined } from '@ant-design/icons';
+import { DownloadOutlined, ShareAltOutlined } from '@ant-design/icons';
 import { App as AntdApp, Button, Skeleton, Tooltip, Typography } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -49,6 +49,7 @@ import {
 import ChatMessage, { type ChatBoxRef } from './Message/index';
 import Model from './Model';
 import Prompt from './Prompt/index';
+import ShareModal from './Share';
 import QuestionOutline from '@/components/QuestionOutline';
 import './index.scss';
 
@@ -128,6 +129,7 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
   const [savingSummaryBySession, setSavingSummaryBySession] = useState<Record<string, boolean>>({});
   const [clearingSummaryBySession, setClearingSummaryBySession] = useState<Record<string, boolean>>({});
   const [summaryActionErrorBySession, setSummaryActionErrorBySession] = useState<Record<string, string | null>>({});
+  const [shareModalOpen, setShareModalOpen] = useState(false);
   const sessionId = curSession?.id ?? null;
   const sessionKey = sessionId ?? DRAFT_SESSION_KEY;
   const chatBoxRef = useRef<ChatBoxRef>(null);
@@ -146,6 +148,8 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
   const centeredLayout = isEmptyView && !showHistorySkeleton;
   const canExport = hasExportableMessages(messages) && !streaming;
   const exportDisabledReason = streaming ? '正在生成回复，请等待完成后再导出' : '当前暂无可导出的对话内容';
+  const canShare = Boolean(sessionId) && hasExportableMessages(messages) && !streaming;
+  const shareDisabledReason = streaming ? '正在生成回复，请等待完成或停止后再分享' : '当前暂无可分享的对话内容';
 
   useEffect(() => {
     let cancelled = false;
@@ -592,6 +596,18 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
             onOpenSummaryCard={handleOpenSummaryCard}
             onSwitchModel={(modelId) => void handleSwitchCompressModel(modelId)}
           />
+          <Tooltip title={!canShare ? shareDisabledReason : '分享当前对话快照'} trigger={['hover', 'focus']}>
+            <span className="chat-window-share-wrap" tabIndex={!canShare ? 0 : -1}>
+              <Button
+                size="small"
+                icon={<ShareAltOutlined />}
+                disabled={!canShare}
+                aria-label="分享对话"
+                onClick={() => setShareModalOpen(true)}>
+                {!narrowLayout && '分享'}
+              </Button>
+            </span>
+          </Tooltip>
           <Tooltip title={!canExport ? exportDisabledReason : '导出当前会话为 Markdown'} trigger={['hover', 'focus']}>
             <span className="chat-window-export-wrap" tabIndex={!canExport || exporting ? 0 : -1}>
               <Button
@@ -607,6 +623,14 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
           </Tooltip>
         </div>
       </header>
+      {shareModalOpen && sessionId ? (
+        <ShareModal
+          key={sessionId}
+          sessionId={sessionId}
+          streaming={streaming}
+          onClose={() => setShareModalOpen(false)}
+        />
+      ) : null}
       <div className={`chat-window-inner${centeredLayout ? ' chat-window-inner--empty' : ''}`}>
         {showHistorySkeleton ? (
           <div className="chat-window-skeleton">

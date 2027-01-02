@@ -114,3 +114,12 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background-color: var(--scrollbar-thumb-hover);
 }
+
+.route-lazy-fallback {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  font-size: 13px;
+  color: var(--text-tertiary);
+  background: var(--app-bg);
+}
