@@ -313,7 +313,7 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
           </Tooltip>
         </div>
       </header>
-      <div className="chat-window-inner" style={{ justifyContent: centeredLayout ? 'center' : 'flex-start' }}>
+      <div className={`chat-window-inner${centeredLayout ? ' chat-window-inner--empty' : ''}`}>
         {showHistorySkeleton ? (
           <div className="chat-window-skeleton">
             <Skeleton active paragraph={{ rows: 8 }} title={false} />
@@ -339,21 +339,21 @@ export default function ChatWindow({ curSession, onSessionCreated, onSessionUpda
           )
         )}
         {!isEmptyView && <QuestionOutline messages={messages} />}
-        <div>
-          {centeredLayout ? (
-            <>
-              <img
-                src={resolvedTheme === 'dark' ? '/vento-dark-192x192.png' : '/vento-light-192x192.png'}
-                alt="Vento"
-                width={64}
-                height={64}
-                style={{ display: 'block', margin: '0 auto 12px' }}
-              />
-              <Typography.Title level={3} className="chat-window-empty-title">
-                使用 {activeModelId} 开始对话
-              </Typography.Title>
-            </>
-          ) : null}
+        {centeredLayout ? (
+          <div className="chat-window-empty-hero">
+            <img
+              className="chat-window-empty-logo"
+              src={resolvedTheme === 'dark' ? '/vento-dark-192x192.png' : '/vento-light-192x192.png'}
+              alt="Vento"
+              width={64}
+              height={64}
+            />
+            <Typography.Title level={3} className="chat-window-empty-title">
+              使用 {activeModelId} 开始对话
+            </Typography.Title>
+          </div>
+        ) : null}
+        <div className="chat-window-composer-slot">
           <Prompt
             sessionId={sessionId}
             onSend={handleSend}
